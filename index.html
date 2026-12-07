@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FleetIQ – TUNAV</title>
+  </head>
+  <body>
+    <div id="root" data-mode="%MODE%"></div>
+    <script type="module">
+      const root = document.getElementById('root');
+      // Vite replaces the mode placeholder before serving or building this page.
+      if (root.dataset.mode === '%' + 'MODE%') {
+        root.textContent = 'Start FleetIQ with npm run dev and open the URL printed by Vite.';
+      } else {
+        import('/src/index.tsx');
+      }
+    </script>
+  </body>
+</html>

@@ -1,0 +1,125 @@
+/* @import url() FONT IMPORTS MUST ALWAYS BE AT THE VERY TOP OF THIS FILE, ABOVE THE TAILWIND IMPORTS — DO NOT DELETE THIS COMMENT */
+/* Polices TUNAV : Poppins (Brand Book) + IBM Plex Mono (chiffres) + IBM Plex Sans Arabic */
+/* Keep startup independent from external CDNs; font stacks below provide the
+   local fallbacks and Leaflet ships its stylesheet with the npm package. */
+@import 'leaflet/dist/leaflet.css';
+
+/* CRITICAL: THE FOLLOWING TAILWIND IMPORTS MUST NEVER BE DELETED OR REORDERED — DO NOT DELETE THIS COMMENT */
+@import 'tailwindcss/base';
+@import 'tailwindcss/components';
+@import 'tailwindcss/utilities';
+
+/* END TAILWIND IMPORTS — ALL OTHER CSS MUST GO BELOW THIS LINE */
+
+/* Styles de base – maquette v3 */
+@layer base {
+  :root {
+    /* Jetons CSS (mêmes valeurs que tailwind-theme.js) – utiles pour Leaflet, jsPDF, styles en ligne */
+    --tunav-primary: #0848FE;
+    --tunav-primary-hover: #0639CB;
+    --tunav-accent: #0099FF;
+    --tunav-text: #3F3F3F;
+    --tunav-text-muted: #6E6E6E;
+    --tunav-gris: #777777;
+    --tunav-surface: #FFFFFF;
+    --tunav-surface-muted: #F2F6FF;
+    --tunav-border: #E2E8F0;
+    --tunav-success: #1B7F3B;  --tunav-success-700: #145C2B;
+    --tunav-warning: #B45309;  --tunav-warning-700: #92400E;
+    --tunav-danger:  #C62828;  --tunav-danger-700:  #9B1C1C;
+    --tunav-focus: #0848FE;
+    --font-latin: "Poppins", system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --font-arabe: "IBM Plex Sans Arabic", "Segoe UI", Tahoma, "Geeza Pro", "Noto Sans Arabic", Arial, sans-serif;
+
+    /* Industrial Tech – mesures (tokens-update.md §4) */
+    --r-tag: 999px;
+    --r-control: 8px;
+    --r-card: 12px;
+    --r-modal: 14px;
+    --h-control: 34px;
+    --h-control-sm: 28px;
+    --h-control-touch: 44px;
+    --h-row: 40px;
+    --h-row-compact: 34px;
+    --h-topbar: 48px;
+    --w-sidebar: 240px;
+    --w-rail: 56px;
+    --shadow-raised: 0 12px 32px rgba(15, 23, 42, 0.14);
+    --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  body {
+    font-family: var(--font-latin);
+    font-weight: 400;
+    font-size: 0.875rem;
+    line-height: 1.5;
+    background-color: #F2F6FF;
+    color: #3F3F3F;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  [lang="ar"], [dir="rtl"] {
+    font-family: var(--font-arabe);
+    line-height: 1.8;
+    letter-spacing: 0 !important;
+  }
+  [lang="ar"] em, [lang="ar"] i { font-style: normal; font-weight: 500; }
+
+  :focus-visible {
+    outline: 3px solid var(--tunav-focus);
+    outline-offset: 2px;
+  }
+  :focus:not(:focus-visible) { outline: none; }
+
+  ::placeholder { color: #64748B; opacity: 1; }
+
+  ::selection { background-color: #DBEAFE; color: #0F172A; }
+
+  /* Chiffres : proportionnels (T-001) ; alignement à droite via text-right.
+     Stub chasse fixe 0,63 em – colonnes quantités seulement (.font-qty / .font-qty-digit). */
+  table, .tabular-nums { font-variant-numeric: proportional-nums; }
+  .font-qty {
+    text-align: right;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+  /* Chiffres clés en IBM Plex Mono, comme la maquette (.kc .v, .big b, .n) */
+  .text-kpi { font-family: var(--font-mono); }
+  .font-qty-digit {
+    display: inline-block;
+    width: 0.63em;
+    text-align: center;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer components {
+  /* Tableau de base Industrial Tech (DL § 9.8) */
+  .fiq-table {
+    @apply w-full border-collapse text-small text-text;
+  }
+  .fiq-table thead th {
+    @apply h-row-head px-2.5 text-left text-overline uppercase text-text-muted bg-surface-muted border-b border-border whitespace-nowrap;
+  }
+  .fiq-table tbody td {
+    @apply h-row px-2.5 py-2 border-b border-border-subtle align-middle;
+  }
+  .fiq-table tbody tr:hover {
+    @apply bg-primary-50;
+  }
+}

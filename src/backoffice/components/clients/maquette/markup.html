@@ -1,0 +1,122 @@
+<main class="mainv2">
+<section id="dash" class="wrap">
+  <header class="topx">
+    <div class="tx-row1">
+      <div class="hl"><h1>Gestion Clients</h1><a hidden href="Documentation-Clients-v3.html" class="doc-link"></a></div>
+      <div class="tx-right">
+        <div class="tx-actions">
+          <button type="button" class="bi-switch" id="biToggle" role="switch" aria-checked="false" title="Activer / désactiver la vue BI">
+            <span class="bi-switch-label">BI</span>
+            <span class="bi-switch-track" aria-hidden="true">
+              <span class="bi-switch-glow"></span>
+              <span class="bi-switch-thumb">
+                <i class="bi-switch-mark"></i>
+              </span>
+            </span>
+          </button>
+          <button class="btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/></svg>Excel</button>
+          <button class="btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>PDF</button>
+          <button class="btn primary" id="addClient"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>Ajouter un client</button>
+        </div>
+        <span class="today-chip"><i></i>Aujourd'hui <b id="todayTxt"></b></span>
+        <button class="bell" id="bell" aria-label="Alertes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="cnt" id="bellCnt">0</span></button>
+        <div class="bpanel hidden" id="bpanel"></div>
+      </div>
+    </div>
+    <p class="hsub" id="pSub" hidden></p>
+  </header>
+
+  <!-- BI : tags propriétaires (filtre) — pas de cartes réseau -->
+  <div class="bi-owners adm-only" id="biOwners" hidden>
+    <div class="bi-owners-head">
+      <span class="bi-owners-label">Propriétaires</span>
+      <span class="bi-owners-hint" id="biOwnersHint">Sélectionnez un propriétaire pour filtrer</span>
+    </div>
+    <div class="bi-tags" id="biTags" role="tablist" aria-label="Filtrer par propriétaire"></div>
+  </div>
+
+  <!-- Vue d'ensemble (les échéances ≤ 30 j sont dans « À traiter ») -->
+  <div class="grid4 g3" id="kpiGrid">
+    <button class="stat kc" id="kTotal">
+      <div class="t">Total clients</div>
+      <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></svg></div>
+      <div class="v" id="k01">–</div>
+      <div class="s bi-line" id="k01s"></div>
+      <span class="more">Voir le détail →</span>
+    </button>
+    <button type="button" class="stat kc" id="kStatus" aria-labelledby="kStatusTitle" aria-describedby="k02 k02s" aria-haspopup="dialog">
+      <span class="t" id="kStatusTitle">Statut des clients</span>
+      <span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="m16 11 2 2 4-4"/></svg></span>
+      <span class="status-kpi-metrics" id="k02"></span>
+      <span class="status-kpi-scope" id="k02s"></span>
+      <span class="more" aria-hidden="true">Voir le détail →</span>
+    </button>
+    <button type="button" class="stat kc" id="kEch">
+      <div class="t">Échéances d’abonnement <span class="adm-only">· clients directs Tunav</span></div>
+      <div class="v" id="kEchCount">–</div>
+      <div class="s bi-line" id="kEchBi"></div>
+      <span class="more">Voir le détail →</span>
+    </button>
+  </div>
+
+
+  <!-- Revendeurs : BI + filtre Tous uniquement — Cartes (charts) | Tableau -->
+  <div class="sec adm-only" id="rvSec" hidden>
+    <h2>Revendeurs</h2>
+    <span class="hint">Vue réseau · cliquez pour filtrer un propriétaire</span>
+    <div class="bi-view-switch rv-view-switch" role="group" aria-label="Vue section Revendeurs">
+      <button type="button" class="bi-view-btn on" data-rv-view="cards" aria-pressed="true">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+        Cartes
+      </button>
+      <button type="button" class="bi-view-btn" data-rv-view="table" aria-pressed="false">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        Tableau
+      </button>
+    </div>
+  </div>
+  <div class="panel adm-only rv-panel" id="rvPanel" hidden>
+    <div id="rvBody"></div>
+  </div>
+
+
+  <!-- Filtres + tableau -->
+  <div class="box">
+    <div class="filters">
+      <div class="ft"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M7 12h10M10 18h4"/></svg>Filtres</div>
+      <div class="fgrid">
+        <div><label>Recherche</label><input id="fSearch" placeholder="Nom, e-mail…"></div>
+        <div class="adm-only"><label>Propriétaire</label><select id="fOwner" aria-label="Propriétaire"></select></div>
+        <div class="adm-only" id="fTypeField" hidden><label for="fType">Type client</label><select id="fType"><option value="">Tous les types</option><option value="simple">Client final</option><option value="rev">Revendeur</option></select></div>
+        <div><label for="fStatus">Statut</label><select id="fStatus"><option value="">Tous les statuts</option><option value="on">Non bloqués</option><option value="off">Bloqués</option><option value="act">Actifs · clients directs Tunav</option><option value="na">Non actifs · clients directs Tunav</option></select></div>
+        <div><label for="fConn">Connexion équip.</label><select id="fConn"><option value="">Tous</option><option value="all">Tous connectés</option><option value="some">Au moins 1 non connecté</option><option value="none">Aucun équipement</option></select></div>
+      </div>
+      <div class="chips" id="chips"></div>
+    </div>
+    <div class="tw">
+      <table id="cTbl">
+        <thead><tr>
+          <th>Client</th><th>Nombre de clients</th><th>Équipements connectés</th><th>Échéance</th><th>Statut</th><th style="text-align:right">Actions</th>
+        </tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div class="pager" id="pager"></div>
+    
+  </div>
+
+</section>
+</main><div id="modal"></div><div hidden><nav class="side" aria-label="Menu principal">
+  <div class="logo"><i></i><span>FleetAdmin</span></div>
+  <!-- Maquette : compte connecté. Le super admin voit tout le réseau, un revendeur ne voit que ses clients -->
+  <div class="who"><small>CONNECTÉ</small>
+    <select id="pView" aria-label="Compte connecté"><option value="">Admin TUNAV</option><option value="MyCom">Revendeur</option></select></div>
+  <div class="menu-l">MENU</div>
+  <div class="menu">
+    <a href="Main-v3.html" class="nav">Tableau de bord</a>
+    <a href="Clients-v3.html" class="nav nav-on">Gestion Clients</a>
+    <a href="Packs-v3.html" class="nav adm-only">Packs</a>
+    <a href="Puces-v3.html" class="nav adm-only">Gestion des puces</a>
+    <a href="Equipements-v3.html" class="nav">Équipements</a>
+  </div>
+</nav></div>
