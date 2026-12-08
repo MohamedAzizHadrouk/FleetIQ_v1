@@ -56,6 +56,8 @@ import { BellMenu } from '../components/dashboard/BellMenu';
 import { PageChrome, PageShell } from '../components/shell/PageShell';
 import { Button } from '../components/ui/Button';
 import { StatusTag, StatusTagFromLabel } from '../components/ui/StatusTag';
+import { Toast } from '../components/ui/Toast';
+import { ClientsRedesign } from '../components/clients/redesign/ClientsRedesign';
 import type { TodoItem } from '../utils/dashboardKpis';
 import { addDays, daysBetween, parseDate, startOfDay, toIsoDate } from '../state/mock/dates';
 import {
@@ -1266,85 +1268,142 @@ export function ClientsPage() {
     />
   );
 
+  // Redesign Gestion Clients : ?ancien=1 affiche l'écran précédent (comparaison) ; ?etat=chargement|erreur|vide force un état (démo)
+  const [useLegacyScreen] = useState(() => searchParams.get('ancien') === '1');
+  const [forcedState] = useState<'chargement' | 'erreur' | 'vide' | null>(() => {
+    const e = searchParams.get('etat');
+    return e === 'chargement' || e === 'erreur' || e === 'vide' ? e : null;
+  });
+  const [initialClientId] = useState(() => Number(searchParams.get('client')) || null);
+  useEffect(() => {
+    if (!saveNotice) return;
+    const t = window.setTimeout(() => setSaveNotice(null), 5000);
+    return () => window.clearTimeout(t);
+  }, [saveNotice]);
+
   // Maquette validée Clients-v3 : même page, mêmes données, mêmes fenêtres (Documentation et grands paragraphes retirés)
   const maquetteView = isResellerUser ? 'MyCom' : '';
   const maquetteRole = backofficeRole === 'responsable_sav' ? 'RespSAV' : backofficeRole === 'technicien_sav' ? 'TechSAV' : '';
   return (
     <>
-      <MaquettePage
-        slug="clients"
-        markup={permissions?.clients.canAddEdit
-          ? clientsMarkup
-          : clientsMarkup.replace('id="addClient"', 'id="addClient" disabled style="display:none"')}
-        mount={mountClientsMaquette}
-        view={maquetteView}
-        role={maquetteRole}
-        getClientDetails={(name) => {
-          const client = storeClients.find((c) => c.name === name);
-          if (!client) return null;
-          const profile = clientProfiles[client.id];
-          const vehicleLimit =
-            client.vehicleLimit == null || client.vehicleLimit < 0
-              ? 'Illimité'
-              : String(client.vehicleLimit);
-          const accountLimit =
-            profile?.accountLimit == null
-              ? '—'
-              : profile.accountLimit < 0
+      {useLegacyScreen ? (
+        <MaquettePage
+          slug="clients"
+          markup={permissions?.clients.canAddEdit
+            ? clientsMarkup
+            : clientsMarkup.replace('id="addClient"', 'id="addClient" disabled style="display:none"')}
+          mount={mountClientsMaquette}
+          view={maquetteView}
+          role={maquetteRole}
+          getClientDetails={(name) => {
+            const client = storeClients.find((c) => c.name === name);
+            if (!client) return null;
+            const profile = clientProfiles[client.id];
+            const vehicleLimit =
+              client.vehicleLimit == null || client.vehicleLimit < 0
                 ? 'Illimité'
-                : String(profile.accountLimit);
-          return {
-            type: client.type === 'Revendeur' ? 'Revendeur' : 'Client final',
-            owner: client.reseller,
-            expiry: client.expiry ? frIso(client.expiry) : '—',
-            website: profile?.website ?? '',
-            formula: profile?.formula ?? '',
-            timezone: profile?.timezone ?? 'UTC+1',
-            address: profile?.address ?? '',
-            tel: client.tel ?? '',
-            email: client.email ?? '',
-            tel2: profile?.tel2 ?? '',
-            email2: profile?.email2 ?? '',
-            vehicleLimit,
-            accountLimit,
-            username: profile?.username ?? ''
-          };
-        }}
-        actions={{
-          ...(permissions?.clients.canAddEdit
-            ? {
-                'Ajouter un client': () => openAddEditModal(),
-                'client-edit': (name?: string) => {
-                  const client = storeClients.find((c) => c.name === name);
-                  if (!client) return false;
-                  const profile = clientProfiles[client.id];
-                  openAddEditModal({
-                    ...client,
-                    website: profile?.website,
-                    formula: profile?.formula,
-                    timezone: profile?.timezone,
-                    address: profile?.address,
-                    tel2: profile?.tel2,
-                    email2: profile?.email2,
-                    accountLimit: profile?.accountLimit,
-                    username: profile?.username,
-                    abonnement: profile?.abonnement
-                  });
-                  return true;
+                : String(client.vehicleLimit);
+            const accountLimit =
+              profile?.accountLimit == null
+                ? '—'
+                : profile.accountLimit < 0
+                  ? 'Illimité'
+                  : String(profile.accountLimit);
+            return {
+              type: client.type === 'Revendeur' ? 'Revendeur' : 'Client final',
+              owner: client.reseller,
+              expiry: client.expiry ? frIso(client.expiry) : '—',
+              website: profile?.website ?? '',
+              formula: profile?.formula ?? '',
+              timezone: profile?.timezone ?? 'UTC+1',
+              address: profile?.address ?? '',
+              tel: client.tel ?? '',
+              email: client.email ?? '',
+              tel2: profile?.tel2 ?? '',
+              email2: profile?.email2 ?? '',
+              vehicleLimit,
+              accountLimit,
+              username: profile?.username ?? ''
+            };
+          }}
+          actions={{
+            ...(permissions?.clients.canAddEdit
+              ? {
+                  'Ajouter un client': () => openAddEditModal(),
+                  'client-edit': (name?: string) => {
+                    const client = storeClients.find((c) => c.name === name);
+                    if (!client) return false;
+                    const profile = clientProfiles[client.id];
+                    openAddEditModal({
+                      ...client,
+                      website: profile?.website,
+                      formula: profile?.formula,
+                      timezone: profile?.timezone,
+                      address: profile?.address,
+                      tel2: profile?.tel2,
+                      email2: profile?.email2,
+                      accountLimit: profile?.accountLimit,
+                      username: profile?.username,
+                      abonnement: profile?.abonnement
+                    });
+                    return true;
+                  }
                 }
-              }
-            : {}),
-          ...(canManagePayment
-            ? {
-                'client-payment': (name?: string) => {
-                  const client = storeClients.find((c) => c.name === name);
-                  if (!client) return false;
-                  openPaymentModal(client);
-                  return true;
+              : {}),
+            ...(canManagePayment
+              ? {
+                  'client-payment': (name?: string) => {
+                    const client = storeClients.find((c) => c.name === name);
+                    if (!client) return false;
+                    openPaymentModal(client);
+                    return true;
+                  }
                 }
-              }
-            : {})
-        }}
+              : {})
+          }}
+        />
+      ) : (
+        <ClientsRedesign
+          clients={visibleClients}
+          infos={kpis.infos}
+          profiles={clientProfiles}
+          asOf={asOf}
+          connHours={disconnectThresholdHours}
+          expiryWindow={30}
+          canAddEdit={permissions?.clients.canAddEdit ?? false}
+          canPay={canManagePayment}
+          onAdd={() => openAddEditModal()}
+          onEdit={(client) => {
+            const profile = clientProfiles[client.id];
+            openAddEditModal({
+              ...client,
+              website: profile?.website,
+              formula: profile?.formula,
+              timezone: profile?.timezone,
+              address: profile?.address,
+              tel2: profile?.tel2,
+              email2: profile?.email2,
+              accountLimit: profile?.accountLimit,
+              username: profile?.username,
+              abonnement: profile?.abonnement
+            });
+          }}
+          onPayment={(client) => openPaymentModal(client)}
+          onManageEquipments={(client) => openClientEquipmentsModal(client)}
+          onExportExcel={(list) => exportClientsToExcel(list, equipmentStats)}
+          onExportPdf={(list) => exportClientsToPdf(list, equipmentStats)}
+          forcedState={forcedState}
+          initialClientId={initialClientId}
+          header={(actions) => (
+            <PageChrome title="Gestion Clients" date={dateFr} actions={actions} bell={bell} />
+          )}
+        />
+      )}
+      <Toast
+        open={!!saveNotice}
+        family="success"
+        title={saveNotice ?? ''}
+        onClose={() => setSaveNotice(null)}
       />
 
       {/* --- 1. MULTI-STEP ADD/EDIT MODAL --- */}
