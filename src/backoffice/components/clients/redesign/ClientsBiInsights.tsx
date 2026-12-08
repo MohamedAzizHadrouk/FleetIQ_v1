@@ -4,7 +4,7 @@ import { ChevronRight, OctagonAlert, TriangleAlert } from 'lucide-react';
 import { StatusTag } from '../../ui/StatusTag';
 import { FOCUS, TRANSITION } from '../../ui/focus';
 import type { ClientInfo } from '../../../utils/clientsKpis';
-import { ACTIVITY_LABEL, activityBucket, monthLabel, type ActivityBucket } from './cells';
+import { ACTIVITY_LABEL, PackBadge, activityBucket, hasPacks, packBackground, monthLabel, type ActivityBucket } from './cells';
 
 type Props = {
   /** Clients du périmètre (propriétaire choisi dans la vue BI, sinon tout le réseau) */
@@ -24,7 +24,6 @@ const ACTIVITY_STYLE: Record<ActivityBucket, { color: string; short: string }> =
   plus30: { color: '#B45309', short: '> 30 j' },
   jamais: { color: '#C62828', short: 'Jamais' }
 };
-const PACK_COLORS = ['#0848FE', '#0099FF', '#059669', '#D97706', '#7C3AED', '#777777'];
 
 const ym = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 
@@ -63,7 +62,7 @@ export function ClientsBiInsights({ rows, asOf, onActivity, onPack, onMonth, onO
   const packs = useMemo(() => {
     const m = new Map<number, { id: number; name: string; clients: number; equipments: number }>();
     for (const i of rows) {
-      if (i.client.type === 'Revendeur') continue;
+      if (!hasPacks(i)) continue; // packs : clients directs Tunav uniquement
       for (const p of i.packs) {
         const s = m.get(p.packId) ?? { id: p.packId, name: p.name, clients: 0, equipments: 0 };
         s.clients += 1;
@@ -157,12 +156,12 @@ export function ClientsBiInsights({ rows, asOf, onActivity, onPack, onMonth, onO
       </Block>
 
       {/* 3. Packs */}
-      <Block title="Répartition par pack" hint="Clients finaux et équipements par offre · cliquez pour filtrer">
+      <Block title="Répartition par pack" hint="Clients directs Tunav et équipements par offre · cliquez pour filtrer">
         {packs.length === 0 ? (
           <p className="py-6 text-center text-small text-text-muted">Aucun pack affecté dans ce périmètre.</p>
         ) : (
           <ul className="space-y-2">
-            {packs.map((p, k) => (
+            {packs.map((p) => (
               <li key={p.id}>
                 <button
                   type="button"
@@ -170,7 +169,7 @@ export function ClientsBiInsights({ rows, asOf, onActivity, onPack, onMonth, onO
                   className={`w-full rounded-control px-2 py-1.5 text-left ${FOCUS} ${TRANSITION} hover:bg-primary-50/60`}
                 >
                   <div className="flex items-baseline justify-between gap-2 text-small">
-                    <span className="text-text">{p.name}</span>
+                    <PackBadge name={p.name} />
                     <span className="text-mention text-text-muted">
                       <span className="font-mono text-text">{p.equipments.toLocaleString('fr-FR')}</span> équip. · {p.clients} client(s)
                     </span>
@@ -178,7 +177,7 @@ export function ClientsBiInsights({ rows, asOf, onActivity, onPack, onMonth, onO
                   <div className="mt-1 h-2 w-full overflow-hidden rounded-pill bg-surface-muted" aria-hidden="true">
                     <div
                       className="h-full rounded-pill"
-                      style={{ width: `${Math.max(3, (p.equipments * 100) / maxPackEq)}%`, background: PACK_COLORS[k % PACK_COLORS.length] }}
+                      style={{ width: `${Math.max(3, (p.equipments * 100) / maxPackEq)}%`, background: packBackground(p.name) }}
                     />
                   </div>
                 </button>

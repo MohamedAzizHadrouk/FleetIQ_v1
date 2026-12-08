@@ -12,6 +12,10 @@ Toutes les données affichées sont fictives (store React de l'application).
 | v1 | Nouvel écran React : liste unique, indicateurs-filtres, fiche en panneau latéral, états, mobile, Poppins |
 | v2 | Retour de la vue **BI** (répartition par propriétaire) dans le nouvel écran |
 | v3 | Filtre **Revendeur** en cascade + **filtres avancés** (Pack, Échéance, Dernière connexion, Équipements) |
+| v8 | Packs réservés aux **clients directs Tunav** + badges de pack premium |
+| v7 | Statut **Non actif** (indicateur, filtre, étiquette) + colonne **Pack** |
+| v6 | Barre de filtres épurée : icônes Filtres / Réinitialiser, badge de résultats, menus synchronisés avec les indicateurs, actions en icônes |
+| v5 | Retours équipe : filtre **Statut**, colonne **Nb de clients**, action **Voir la fiche** (œil) |
 | v4 | Vue BI enrichie : **Échéances des 6 prochains mois**, **Activité des utilisateurs**, **Répartition par pack**, **Clients prioritaires** |
 
 ---
@@ -121,6 +125,84 @@ Quatre blocs ajoutés sous les graphiques ; ils suivent le propriétaire choisi 
 
 - « Clients prioritaires » s’appuie sur les motifs déjà calculés par `computeClients` (blocage proche, équipements jamais connectés, inactivité…). Les clients encore actifs passent devant les clients déjà bloqués : ce sont ceux qu’on peut encore retenir.
 - Le filtre « Dernière connexion » utilise désormais 4 tranches sans chevauchement : ≤ 7 j, 8–30 j, > 30 j, jamais connecté.
+
+---
+
+## v5 — Retours de l'équipe (éléments de l'ancien écran rétablis)
+
+| Élément | Comportement dans le nouvel écran |
+|---|---|
+| Filtre **Statut** | Tous les statuts / Actifs (non bloqués) / Bloqués. Synchronisé avec les indicateurs Actifs et Bloqués : choisir « Bloqués » sélectionne aussi la carte Bloqués, et inversement (une seule source de vérité). |
+| Colonne **Nb de clients** | Pour un revendeur : « 16 clients » ; un clic affiche son réseau (Type = Revendeurs + Réseau du revendeur). Pour un client final : « — ». Sur mobile, le nombre apparaît sous le nom du revendeur. |
+| Action **Voir la fiche** (œil) | Premier bouton des actions de chaque ligne, à côté de Modifier et Paiement ; ouvre la fiche en panneau latéral. |
+
+Ajustements de mise en page pour garder le tableau sans défilement horizontal à 1024, 1280 et 1440 px : la colonne Propriétaire passe sous le nom du client en dessous de 1536 px, libellés d'en-tête raccourcis sur écran moyen, indicateurs sur 3 colonnes en dessous de 1280 px.
+
+---
+
+## v6 — Barre de filtres épurée (retours équipe)
+
+**Filtres et réinitialisation**
+- « Plus de filtres » devient un **bouton icône Filtres** (curseurs) : il ouvre / ferme la ligne Pack · Échéance · Dernière connexion · Équipements (et, sur mobile, tous les filtres).
+- Quand un filtre ou une recherche est actif, un **badge bleu sur l'icône affiche le nombre de résultats**.
+- **Réinitialiser** devient un **bouton icône** placé à côté, **visible uniquement quand un filtre est appliqué**.
+- La ligne de puces (« Échéance ≤ 30 j × », « 17 résultats ») est supprimée : l'état des filtres se lit directement dans les menus et les indicateurs. Le nombre de résultats reste annoncé aux lecteurs d'écran.
+
+**Indicateurs et menus synchronisés (une seule source de vérité)**
+| Indicateur | Menu correspondant |
+|---|---|
+| Actifs / Bloqués | Statut : Actifs (non bloqués) / Bloqués |
+| Échéance ≤ 30 j | Échéance : Dans 30 jours ou moins |
+| Équipements hors ligne | Équipements : Au moins un hors ligne |
+
+- Cliquer un indicateur règle le menu (et ouvre la ligne des filtres pour le montrer) ; changer le menu sélectionne l'indicateur. « Tous les clients » efface ces trois filtres.
+- Plusieurs indicateurs peuvent être actifs ensemble (ex. Bloqués + Échéance ≤ 30 j).
+- Chaque indicateur compte avec tous les autres filtres sauf le sien, pour rester lisible quand on en combine plusieurs.
+- « Dans 15 / 30 / 60 jours ou moins » inclut les abonnements expirés encore en délai de grâce (les plus urgents), comme l'indicateur.
+- Le mois choisi dans la vue BI s'affiche dans le menu Échéance (« En février 2027 »).
+
+**Actions de ligne** : Voir · Modifier · Paiement en **icônes seules** à toutes les tailles d'écran (info-bulle et libellé pour lecteur d'écran conservés).
+
+---
+
+## v7 — Statut « Non actif » et colonne Pack (retours équipe)
+
+**Trois statuts, chacun défini**
+| Statut | Règle | Étiquette |
+|---|---|---|
+| Actif | abonnement en cours **et** connexion ces 3 derniers jours | verte |
+| Non actif | abonnement en cours **mais** aucune connexion depuis plus de 3 jours (ou jamais connecté) | orange |
+| Bloqué | accès suspendu (paiement ou abonnement expiré) | rouge |
+
+- Seuil de 3 jours = règle de l'écran précédent (`ACTIVITY_DAYS`), centralisé dans `INACTIVITY_DAYS` (`cells.tsx`) pour l'ajuster facilement.
+- Nouvel indicateur **Non actifs** (6 indicateurs : Tous · Actifs · Non actifs · Bloqués · Échéance ≤ 30 j · Équip. hors ligne).
+- Filtre **Statut** : Tous / Actifs / Non actifs / Bloqués, synchronisé avec les indicateurs.
+- L'étiquette porte une info-bulle qui explique la règle ; la fiche client utilise le même statut.
+
+**Colonne Pack**
+- Colonne contextuelle : **Pack** pour un client final (ex. « Pro », « Mechanic » ; « +1 » s'il en a plusieurs, liste complète en info-bulle), **nombre de clients** pour un revendeur.
+- En-tête selon le Type choisi : « Pack » (Clients finaux), « Nb de clients » (Revendeurs), « Pack / Clients » (Tous).
+- En dessous de 1280 px, le pack (ou le nombre de clients) passe sous le nom du client ; sur mobile il apparaît dans la carte.
+
+---
+
+## v8 — Packs : clients directs Tunav uniquement, badges premium
+
+**Règle métier** : les packs FleetIQ ne concernent que les **clients directs Tunav**. Les revendeurs et leurs clients n'ont pas de pack Tunav.
+- Colonne Pack : « — » pour un revendeur ou un client de revendeur (info-bulle explicative), « Sans pack » seulement pour un client direct sans offre.
+- Quand le périmètre est un revendeur (Propriétaire = FleetPro Sfax, etc.), la colonne Pack / Clients est masquée : elle n'aurait que des tirets.
+- Filtre Pack : options et résultats limités aux clients directs Tunav.
+- Vue BI « Répartition par pack » : clients directs Tunav uniquement.
+- Fiche client : pack(s) affiché(s) dans l'en-tête pour un client direct ; pas de pack pour les équipements des revendeurs.
+
+**Badges premium** : chaque offre a son identité, réutilisée partout (tableau, fiche, vue BI).
+| Offre | Pictogramme | Couleur |
+|---|---|---|
+| Pro | couronne | dégradé Bleu Royal → Bleu Ciel |
+| Secure | bouclier | anthracite |
+| Vision | œil | violet → Bleu Ciel |
+| Mechanic | clé | ambre |
+Une offre inconnue garde un badge neutre (pictogramme colis). Les barres de la vue BI reprennent la couleur de l'offre.
 
 ---
 

@@ -7,6 +7,8 @@ import {
   CalendarClock,
   ChevronLeft,
   ChevronRight,
+  MoonStar,
+  Eye,
   FileSpreadsheet,
   FileText,
   Lock,
@@ -17,8 +19,7 @@ import {
   SlidersHorizontal,
   Users,
   WifiOff,
-  Wallet,
-  X
+  Wallet
 } from 'lucide-react';
 import { Button } from '../../ui/Button';
 import { Input, Select } from '../../ui/Field';
@@ -31,13 +32,19 @@ import {
   ACTIVITY_LABEL,
   ExpiryCell,
   ParcCell,
+  PackCell,
+  hasPacks,
+  packShort,
   StatusCell,
+  clientState,
+  type ClientState,
   activityBucket,
   frDateShort,
   initials,
   isExpiring,
   isOffline,
   monthLabel,
+  INACTIVITY_DAYS,
   type ActivityBucket
 } from './cells';
 import { ClientsBiPanel } from './ClientsBiPanel';
@@ -46,7 +53,7 @@ import { ClientsBiPanel } from './ClientsBiPanel';
 /* Types                                                              */
 /* ------------------------------------------------------------------ */
 
-export type QuickFilter = 'all' | 'active' | 'blocked' | 'expiring' | 'offline';
+export type QuickFilter = 'all' | 'active' | 'inactive' | 'blocked' | 'expiring' | 'offline';
 type SortKey = 'name' | 'expiry' | 'parc';
 type LoadState = 'loading' | 'ready' | 'error';
 
@@ -100,7 +107,9 @@ function matchExpiry(i: ClientInfo, f: ExpiryFilter) {
   if (f === 'expire') return i.active && d < 0;
   if (f === 'plus60') return d > 60;
   const max = f === 'j15' ? 15 : f === 'j30' ? 30 : 60;
-  return i.active && d >= 0 && d <= max;
+  // Les expirés encore actifs (délai de grâce) sont inclus : ils sont à renouveler en premier.
+  // « Dans 30 jours ou moins » = exactement l’indicateur « Échéance ≤ 30 j ».
+  return i.active && d <= max;
 }
 function matchActivity(i: ClientInfo, f: ActivityFilter, asOf: Date) {
   return activityBucket(i, asOf) === f;
@@ -116,12 +125,7 @@ function matchEquip(i: ClientInfo, f: EquipFilter) {
 /* Helpers                                                            */
 /* ------------------------------------------------------------------ */
 
-const norm = (s: string) =>
-  s
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '');
-
+const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 
 /* ------------------------------------------------------------------ */
 /* Page                                                               */
@@ -172,8 +176,11 @@ export function ClientsRedesign({
   const [moreOpen, setMoreOpen] = useState(false);
   /** Mois d’échéance choisi dans la vue BI (AAAA-MM) */
   const [expiryMonth, setExpiryMonth] = useState('');
-  const [quick, setQuick] = useState<QuickFilter>('all');
-  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: 'name', dir: 1 });
+  const [status, setStatus] = useState<'' | ClientState>('');
+  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({
+    key: 'name',
+    dir: 1
+  });
   const [pageSize, setPageSize] = useState<number>(10);
   const [page, setPage] = useState(1);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -209,10 +216,7 @@ export function ClientsRedesign({
   }, []);
 
   const rows = useMemo(
-    () =>
-      (forcedState === 'vide' ? [] : clients)
-        .map((c) => infos.get(c.id))
-        .filter((i): i is ClientInfo => !!i && i.exists),
+    () => (forcedState === 'vide' ? [] : clients).map((c) => infos.get(c.id)).filter((i): i is ClientInfo => !!i && i.exists),
     [forcedState, clients, infos]
   );
 
@@ -222,17 +226,22 @@ export function ClientsRedesign({
   }, [rows]);
 
   const resellerOptions = useMemo(
-    () => rows.filter((i) => i.client.type === 'Revendeur').map((i) => i.client.name).sort((a, b) => a.localeCompare(b)),
+    () =>
+      rows
+        .filter((i) => i.client.type === 'Revendeur')
+        .map((i) => i.client.name)
+        .sort((a, b) => a.localeCompare(b)),
     [rows]
   );
   const packOptions = useMemo(() => {
     const m = new Map<number, string>();
-    rows.forEach((i) => i.packs.forEach((p) => m.set(p.packId, p.name)));
+    rows.filter(hasPacks).forEach((i) => i.packs.forEach((p) => m.set(p.packId, p.name)));
     return Array.from(m.entries()).sort((a, b) => a[1].localeCompare(b[1]));
   }, [rows]);
 
-  /** Liste après recherche + type / propriétaire / revendeur + filtres avancés (= périmètre des indicateurs) */
-  const scoped = useMemo(() => {
+  /** Base : recherche + type / propriétaire / revendeur + Pack + Dernière connexion.
+   *  Statut, Échéance et Équipements sont appliqués ensuite (ce sont aussi les indicateurs). */
+  const base = useMemo(() => {
     const q = norm(query.trim());
     return rows.filter((i) => {
       const c = i.client;
@@ -243,47 +252,51 @@ export function ClientsRedesign({
         if (type && c.type !== type) return false;
         if (owner && i.owner !== owner) return false;
       }
-      if (pack && !i.packs.some((p) => String(p.packId) === pack)) return false;
-      if (expiryF && !matchExpiry(i, expiryF)) return false;
-      if (expiryMonth && !(c.expiry ?? '').startsWith(expiryMonth)) return false;
+      if (pack && !(hasPacks(i) && i.packs.some((p) => String(p.packId) === pack))) return false;
       if (activity && !matchActivity(i, activity, asOf)) return false;
-      if (equip && !matchEquip(i, equip)) return false;
       if (!q) return true;
       return [c.name, c.email, c.tel, i.owner, c.city ?? ''].some((v) => norm(v ?? '').includes(q));
     });
-  }, [rows, query, owner, type, reseller, pack, expiryF, expiryMonth, activity, equip, asOf]);
+  }, [rows, query, owner, type, reseller, pack, activity, asOf]);
 
+  /** Filtres partagés avec les indicateurs : Statut ↔ Actifs/Bloqués, Échéance ↔ Échéance ≤ 30 j, Équipements ↔ hors ligne */
+  type Dim = 'status' | 'expiry' | 'equip';
+  const passDims = (i: ClientInfo, skip?: Dim) => {
+    if (skip !== 'status' && status && clientState(i, asOf) !== status) return false;
+    if (skip !== 'expiry') {
+      if (expiryF && !matchExpiry(i, expiryF)) return false;
+      if (expiryMonth && !(i.client.expiry ?? '').startsWith(expiryMonth)) return false;
+    }
+    if (skip !== 'equip' && equip && !matchEquip(i, equip)) return false;
+    return true;
+  };
+
+  /** Chaque indicateur compte avec tous les autres filtres, sauf le sien (sinon il afficherait 0 dès qu’on en choisit un autre) */
   const counts = useMemo(
     () => ({
-      all: scoped.length,
-      active: scoped.filter((i) => i.active).length,
-      blocked: scoped.filter((i) => !i.active).length,
-      expiring: scoped.filter((i) => isExpiring(i, expiryWindow)).length,
-      offline: scoped.filter(isOffline).length
+      all: base.length,
+      active: base.filter((i) => passDims(i, 'status') && clientState(i, asOf) === 'active').length,
+      inactive: base.filter((i) => passDims(i, 'status') && clientState(i, asOf) === 'inactive').length,
+      blocked: base.filter((i) => passDims(i, 'status') && clientState(i, asOf) === 'blocked').length,
+      expiring: base.filter((i) => passDims(i, 'expiry') && isExpiring(i, expiryWindow)).length,
+      offline: base.filter((i) => passDims(i, 'equip') && isOffline(i)).length
     }),
-    [scoped, expiryWindow]
+    [base, status, expiryF, expiryMonth, equip, expiryWindow, asOf] // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   const filtered = useMemo(() => {
-    const list = scoped.filter((i) =>
-      quick === 'all'
-        ? true
-        : quick === 'active'
-          ? i.active
-          : quick === 'blocked'
-            ? !i.active
-            : quick === 'expiring'
-              ? isExpiring(i, expiryWindow)
-              : isOffline(i)
-    );
+    const list = base.filter((i) => passDims(i));
     const val = (i: ClientInfo): number | string =>
       sort.key === 'name'
         ? norm(i.client.name)
         : sort.key === 'expiry'
-          ? i.daysToExpiry ?? Number.MAX_SAFE_INTEGER
-          : i.assigned ? i.connected / i.assigned : 2;
+          ? (i.daysToExpiry ?? Number.MAX_SAFE_INTEGER)
+          : i.assigned
+            ? i.connected / i.assigned
+            : 2;
     // Réseau d’un revendeur : le compte revendeur reste en tête de liste
-    const pinned = (i: ClientInfo) => (type === 'Revendeur' && reseller && i.client.name === reseller && i.client.type === 'Revendeur' ? 0 : 1);
+    const pinned = (i: ClientInfo) =>
+      type === 'Revendeur' && reseller && i.client.name === reseller && i.client.type === 'Revendeur' ? 0 : 1;
     return [...list].sort((a, b) => {
       const pa = pinned(a);
       const pb = pinned(b);
@@ -292,25 +305,15 @@ export function ClientsRedesign({
       const vb = val(b);
       return (va < vb ? -1 : va > vb ? 1 : 0) * sort.dir;
     });
-  }, [scoped, quick, sort, expiryWindow, type, reseller]);
+  }, [base, status, expiryF, expiryMonth, equip, sort, type, reseller]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => setPage(1), [query, owner, type, reseller, pack, expiryF, expiryMonth, activity, equip, quick, pageSize]);
+  useEffect(() => setPage(1), [query, owner, type, reseller, status, pack, expiryF, expiryMonth, activity, equip, pageSize]);
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const cur = Math.min(page, pages);
   const pageRows = filtered.slice((cur - 1) * pageSize, cur * pageSize);
 
-  const activeChips: Array<{ key: string; label: string; clear: () => void }> = [
-    ...(query ? [{ key: 'q', label: `« ${query} »`, clear: () => setQuery('') }] : []),
-    ...(type && !(type === 'Revendeur' && reseller) ? [{ key: 't', label: type === 'Revendeur' ? 'Revendeurs' : 'Clients finaux', clear: () => changeType('') }] : []),
-    ...(type === 'Revendeur' && reseller ? [{ key: 'r', label: `Réseau : ${reseller}`, clear: () => setReseller('') }] : []),
-    ...(owner && !(type === 'Revendeur') ? [{ key: 'o', label: `Propriétaire : ${owner}`, clear: () => setOwner('') }] : []),
-    ...(pack ? [{ key: 'p', label: `Pack : ${packOptions.find(([id]) => String(id) === pack)?.[1] ?? pack}`, clear: () => setPack('') }] : []),
-    ...(expiryF ? [{ key: 'e', label: `Échéance : ${EXPIRY_LABEL[expiryF]}`, clear: () => setExpiryF('') }] : []),
-    ...(expiryMonth ? [{ key: 'm', label: `Échéance en ${monthLabel(expiryMonth)}`, clear: () => setExpiryMonth('') }] : []),
-    ...(activity ? [{ key: 'a', label: `Connexion : ${ACTIVITY_LABEL[activity]}`, clear: () => setActivity('') }] : []),
-    ...(equip ? [{ key: 'q2', label: `Équipements : ${EQUIP_LABEL[equip]}`, clear: () => setEquip('') }] : []),
-    ...(quick !== 'all' ? [{ key: 'k', label: QUICK_LABEL[quick](expiryWindow), clear: () => setQuick('all') }] : [])
-  ];
+  /** Au moins un filtre ou une recherche actif : affiche le nombre de résultats et le bouton Réinitialiser */
+  const anyFilter = !!(query || type || owner || reseller || status || pack || expiryF || expiryMonth || activity || equip);
   const resetAll = () => {
     setQuery('');
     setOwner('');
@@ -321,7 +324,7 @@ export function ClientsRedesign({
     setExpiryMonth('');
     setActivity('');
     setEquip('');
-    setQuick('all');
+    setStatus('');
   };
   /** Changer de type remet à zéro le filtre qui dépend de lui (pas de combinaison contradictoire) */
   const changeType = (t: '' | 'Simple' | 'Revendeur') => {
@@ -334,9 +337,35 @@ export function ClientsRedesign({
     if (type === 'Revendeur') changeType('');
     setOwner(o);
   };
-  const advancedCount = [pack, expiryF, activity, equip].filter(Boolean).length;
+  const advancedCount = [pack, expiryF || expiryMonth, activity, equip].filter(Boolean).length;
 
-  const openInfo = openId != null ? infos.get(openId) ?? null : null;
+  /** Indicateurs : sélection et clic = lecture / écriture des mêmes filtres que les menus */
+  const cardSelected: Record<QuickFilter, boolean> = {
+    all: !status && !expiryF && !expiryMonth && !equip,
+    active: status === 'active',
+    inactive: status === 'inactive',
+    blocked: status === 'blocked',
+    expiring: expiryF === 'j30',
+    offline: equip === 'horsligne'
+  };
+  const selectCard = (k: QuickFilter) => {
+    if (k === 'all') {
+      setStatus('');
+      setExpiryF('');
+      setExpiryMonth('');
+      setEquip('');
+    } else if (k === 'active' || k === 'inactive' || k === 'blocked') setStatus(status === k ? '' : k);
+    else if (k === 'expiring') {
+      setExpiryMonth('');
+      setExpiryF(expiryF === 'j30' ? '' : 'j30');
+      setMoreOpen(true); // le menu Échéance reste visible et affiche « Dans 30 jours ou moins »
+    } else {
+      setEquip(equip === 'horsligne' ? '' : 'horsligne');
+      setMoreOpen(true);
+    }
+  };
+
+  const openInfo = openId != null ? (infos.get(openId) ?? null) : null;
   const subClients = useMemo(
     () =>
       openInfo?.client.type === 'Revendeur'
@@ -345,8 +374,25 @@ export function ClientsRedesign({
     [openInfo, rows]
   );
 
-  const toggleSort = (key: SortKey) =>
-    setSort((s) => (s.key === key ? { key, dir: s.dir === 1 ? -1 : 1 } : { key, dir: 1 }));
+  /** Nombre de clients de chaque revendeur */
+  const subCount = useMemo(() => {
+    const m = new Map<string, number>();
+    rows.forEach((i) => {
+      if (i.client.type !== 'Revendeur' && i.client.reseller) m.set(i.client.reseller, (m.get(i.client.reseller) ?? 0) + 1);
+    });
+    return m;
+  }, [rows]);
+  /** Clic sur « N clients » : affiche le réseau du revendeur (lui + ses clients) */
+  const showNetwork = (name: string) => {
+    setType('Revendeur');
+    setOwner('');
+    setReseller(name);
+  };
+
+  /** Colonne Pack / Clients : inutile quand on ne regarde que les clients d’un revendeur (pas de pack, pas de sous-clients) */
+  const showContextCol = !(owner && !owner.startsWith('Tunav') && type !== 'Revendeur');
+
+  const toggleSort = (key: SortKey) => setSort((s) => (s.key === key ? { key, dir: s.dir === 1 ? -1 : 1 } : { key, dir: 1 }));
 
   const headerActions = (
     <>
@@ -362,7 +408,9 @@ export function ClientsRedesign({
       >
         BI
         <span className={`relative h-4 w-7 rounded-pill ${TRANSITION} ${biOn ? 'bg-primary' : 'bg-border-strong'}`} aria-hidden="true">
-          <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-surface transition-all duration-fast ${biOn ? 'left-3.5' : 'left-0.5'}`} />
+          <span
+            className={`absolute top-0.5 h-3 w-3 rounded-full bg-surface transition-all duration-fast ${biOn ? 'left-3.5' : 'left-0.5'}`}
+          />
         </span>
       </button>
       <Button variant="secondary" onClick={() => onExportExcel(filtered.map((i) => i.client))} disabled={load !== 'ready'}>
@@ -387,7 +435,12 @@ export function ClientsRedesign({
       : [owner || 'Tous les propriétaires', type === 'Simple' ? 'clients finaux' : null].filter(Boolean).join(' · ');
 
   return (
-    <div className="font-sans" style={{ ['--fiq-text-font' as string]: 'Poppins, system-ui, -apple-system, "Segoe UI", Arial, sans-serif' }}>
+    <div
+      className="font-sans"
+      style={{
+        ['--fiq-text-font' as string]: 'Poppins, system-ui, -apple-system, "Segoe UI", Arial, sans-serif'
+      }}
+    >
       {header(headerActions)}
       <div className="w-full min-w-0 max-w-full space-y-5 px-4 pb-24 pt-5 md:px-8">
         {/* ---------------- Indicateurs = filtres rapides ---------------- */}
@@ -399,15 +452,19 @@ export function ClientsRedesign({
             </p>
             <p className="text-mention text-text-muted max-sm:hidden">Cliquez sur un indicateur pour filtrer la liste</p>
           </div>
-          <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-3 sm:gap-3 sm:overflow-visible sm:px-0 lg:grid-cols-5" role="tablist" aria-label="Filtres rapides">
+          <div
+            className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-3 sm:gap-3 sm:overflow-visible sm:px-0 xl:grid-cols-6"
+            role="tablist"
+            aria-label="Filtres rapides"
+          >
             {QUICK_ORDER.map((k) => (
               <KpiFilter
                 key={k}
                 id={k}
-                selected={quick === k}
+                selected={cardSelected[k]}
                 loading={load === 'loading'}
                 count={counts[k]}
-                onSelect={() => setQuick(quick === k && k !== 'all' ? 'all' : k)}
+                onSelect={() => selectCard(k)}
                 expiryWindow={expiryWindow}
               />
             ))}
@@ -438,15 +495,22 @@ export function ClientsRedesign({
         )}
 
         {/* ---------------- Liste ---------------- */}
-        <section aria-labelledby="clients-list-title" className="min-w-0 overflow-hidden rounded-card border border-border bg-surface shadow-card">
+        <section
+          aria-labelledby="clients-list-title"
+          className="min-w-0 overflow-hidden rounded-card border border-border bg-surface shadow-card"
+        >
           <h2 id="clients-list-title" className="sr-only">
             Liste des clients
           </h2>
 
           {/* Barre de recherche / filtres */}
           <div className="flex flex-wrap items-center gap-2 border-b border-border p-3 md:p-4">
-            <div className="relative min-w-0 flex-1 basis-64">
-              <Search size={16} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-text-muted" aria-hidden="true" />
+            <div className="relative min-w-[240px] flex-1 basis-64">
+              <Search
+                size={16}
+                className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-text-muted"
+                aria-hidden="true"
+              />
               <Input
                 id="cli-search"
                 type="search"
@@ -460,17 +524,6 @@ export function ClientsRedesign({
                 /
               </kbd>
             </div>
-            <Button
-              variant="secondary"
-              className="md:hidden"
-              aria-expanded={filtersOpen}
-              aria-controls="cli-filters"
-              onClick={() => setFiltersOpen((v) => !v)}
-            >
-              <SlidersHorizontal size={16} aria-hidden="true" /> Filtres
-              {activeChips.filter((c) => c.key !== 'q' && c.key !== 'k').length > 0 &&
-                ` (${activeChips.filter((c) => c.key !== 'q' && c.key !== 'k').length})`}
-            </Button>
             <div id="cli-filters" className={`flex w-full flex-wrap gap-2 md:flex md:w-auto ${filtersOpen ? 'flex' : 'max-md:hidden'}`}>
               <Select
                 id="cli-type"
@@ -514,19 +567,60 @@ export function ClientsRedesign({
                   ))}
                 </Select>
               )}
-              <Button
-                variant={advancedCount ? 'secondary' : 'neutral'}
-                aria-expanded={moreOpen || advancedCount > 0}
-                aria-controls="cli-more"
-                onClick={() => setMoreOpen((v) => !v)}
-                className={advancedCount ? 'border-primary text-primary' : ''}
+              <Select
+                id="cli-status"
+                aria-label="Statut"
+                value={status}
+                onChange={(e) => setStatus(e.target.value as typeof status)}
+                className={`md:w-44 ${status ? 'border-primary' : ''}`}
               >
-                <SlidersHorizontal size={16} aria-hidden="true" /> Plus de filtres
-                {advancedCount > 0 && (
-                  <span className="grid h-5 min-w-5 place-items-center rounded-pill bg-primary px-1 text-mention text-text-inverse">{advancedCount}</span>
-                )}
-              </Button>
+                <option value="">Tous les statuts</option>
+                <option value="active">Actifs</option>
+                <option value="inactive">Non actifs</option>
+                <option value="blocked">Bloqués</option>
+              </Select>
             </div>
+            {/* Filtres : icône seule ; le badge donne le nombre de résultats quand un filtre est actif */}
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                aria-label={anyFilter ? `Filtres · ${filtered.length} résultat${filtered.length > 1 ? 's' : ''}` : 'Filtres'}
+                title="Filtres"
+                aria-expanded={moreOpen || filtersOpen}
+                aria-controls="cli-more"
+                onClick={() => {
+                  const next = !(moreOpen || filtersOpen);
+                  setMoreOpen(next);
+                  setFiltersOpen(next);
+                }}
+                className={`relative grid h-control w-control place-items-center rounded-control border ${FOCUS} ${TRANSITION} ${
+                  moreOpen || advancedCount > 0
+                    ? 'border-primary bg-primary-50 text-primary'
+                    : 'border-border-strong bg-surface text-text hover:border-accent hover:text-primary'
+                }`}
+              >
+                <SlidersHorizontal size={17} aria-hidden="true" />
+                {anyFilter && load === 'ready' && (
+                  <span className="absolute -right-2 -top-2 grid h-5 min-w-5 place-items-center rounded-pill bg-primary px-1.5 font-mono text-[11px] leading-none text-text-inverse shadow-card">
+                    {filtered.length > 999 ? '999+' : filtered.length}
+                  </span>
+                )}
+              </button>
+              {anyFilter && (
+                <button
+                  type="button"
+                  aria-label="Réinitialiser les filtres"
+                  title="Réinitialiser les filtres"
+                  onClick={resetAll}
+                  className={`grid h-control w-control place-items-center rounded-control border border-border-strong bg-surface text-text-muted ${FOCUS} ${TRANSITION} hover:border-accent hover:text-primary`}
+                >
+                  <RotateCcw size={16} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+            <p className="sr-only" aria-live="polite">
+              {anyFilter ? `${filtered.length} résultat${filtered.length > 1 ? 's' : ''}` : ''}
+            </p>
           </div>
 
           {/* Filtres avancés */}
@@ -543,8 +637,17 @@ export function ClientsRedesign({
                   </option>
                 ))}
               </MoreFilter>
-              <MoreFilter id="cli-expiry" label="Échéance" value={expiryF} onChange={(v) => setExpiryF(v as typeof expiryF)}>
+              <MoreFilter
+                id="cli-expiry"
+                label="Échéance"
+                value={expiryMonth ? `m:${expiryMonth}` : expiryF}
+                onChange={(v) => {
+                  setExpiryMonth(v.startsWith('m:') ? v.slice(2) : '');
+                  setExpiryF(v.startsWith('m:') ? '' : (v as typeof expiryF));
+                }}
+              >
                 <option value="">Toutes les échéances</option>
+                {expiryMonth && <option value={`m:${expiryMonth}`}>En {monthLabel(expiryMonth)}</option>}
                 {(Object.keys(EXPIRY_LABEL) as ExpiryFilter[]).map((k) => (
                   <option key={k} value={k}>
                     {EXPIRY_LABEL[k]}
@@ -570,29 +673,6 @@ export function ClientsRedesign({
             </div>
           )}
 
-          {/* Filtres actifs */}
-          {activeChips.length > 0 && load === 'ready' && (
-            <div className="flex flex-wrap items-center gap-2 border-b border-border bg-surface-muted/60 px-3 py-2 md:px-4">
-              <span className="text-mention text-text-muted">
-                {filtered.length} résultat{filtered.length > 1 ? 's' : ''} ·
-              </span>
-              {activeChips.map((c) => (
-                <button
-                  key={c.key}
-                  type="button"
-                  onClick={c.clear}
-                  className={`inline-flex items-center gap-1 rounded-pill border border-primary-200 bg-primary-50 px-2.5 py-0.5 text-mention font-medium text-primary ${FOCUS} ${TRANSITION} hover:bg-primary-100`}
-                  aria-label={`Retirer le filtre ${c.label}`}
-                >
-                  {c.label} <X size={12} aria-hidden="true" />
-                </button>
-              ))}
-              <Button variant="ghost" size="compact" onClick={resetAll}>
-                <RotateCcw size={14} aria-hidden="true" /> Réinitialiser
-              </Button>
-            </div>
-          )}
-
           {/* Contenu */}
           {load === 'loading' ? (
             <ListSkeleton rows={Math.min(pageSize, 8)} />
@@ -602,13 +682,26 @@ export function ClientsRedesign({
             <EmptyState
               title="Aucun client pour le moment"
               text="Ajoutez votre premier client pour commencer à suivre ses équipements et son abonnement."
-              action={canAddEdit ? { label: 'Ajouter un client', icon: Plus, onClick: onAdd, primary: true } : undefined}
+              action={
+                canAddEdit
+                  ? {
+                      label: 'Ajouter un client',
+                      icon: Plus,
+                      onClick: onAdd,
+                      primary: true
+                    }
+                  : undefined
+              }
             />
           ) : filtered.length === 0 ? (
             <EmptyState
               title="Aucun client ne correspond"
               text={query ? `Aucun résultat pour « ${query} » avec les filtres actuels.` : 'Aucun client avec les filtres actuels.'}
-              action={{ label: 'Réinitialiser les filtres', icon: RotateCcw, onClick: resetAll }}
+              action={{
+                label: 'Réinitialiser les filtres',
+                icon: RotateCcw,
+                onClick: resetAll
+              }}
             />
           ) : (
             <>
@@ -618,8 +711,32 @@ export function ClientsRedesign({
                   <thead>
                     <tr className="bg-surface-muted text-left">
                       <SortTh label="Client" k="name" sort={sort} onSort={toggleSort} />
-                      <th className={`${TH} max-xl:hidden`}>Propriétaire</th>
-                      <SortTh label="Équipements connectés" k="parc" sort={sort} onSort={toggleSort} />
+                      <th className={`${TH} max-2xl:hidden`}>Propriétaire</th>
+                      {showContextCol && (
+                        <th className={`${TH} ${type === 'Revendeur' ? '' : 'max-xl:hidden'}`}>
+                          {type === 'Revendeur' ? (
+                            <>
+                              <span className="max-xl:hidden">Nb de clients</span>
+                              <span className="xl:hidden">Clients</span>
+                            </>
+                          ) : type === 'Simple' ? (
+                            'Pack'
+                          ) : (
+                            'Pack / Clients'
+                          )}
+                        </th>
+                      )}
+                      <SortTh
+                        label={
+                          <>
+                            <span className="max-2xl:hidden">Équipements connectés</span>
+                            <span className="2xl:hidden">Équip. connectés</span>
+                          </>
+                        }
+                        k="parc"
+                        sort={sort}
+                        onSort={toggleSort}
+                      />
                       <SortTh label="Échéance" k="expiry" sort={sort} onSort={toggleSort} />
                       <th className={TH}>Statut</th>
                       <th className={`${TH} max-2xl:hidden`}>Dernière connexion</th>
@@ -639,7 +756,10 @@ export function ClientsRedesign({
                       >
                         <td className="px-2 py-2 xl:px-3">
                           <div className="flex items-center gap-2.5">
-                            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-primary-50 text-mention font-semibold text-primary max-xl:hidden" aria-hidden="true">
+                            <span
+                              className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-primary-50 text-mention font-semibold text-primary max-xl:hidden"
+                              aria-hidden="true"
+                            >
                               {initials(i.client.name)}
                             </span>
                             <div className="min-w-0">
@@ -649,19 +769,51 @@ export function ClientsRedesign({
                                   e.stopPropagation();
                                   setOpenId(i.client.id);
                                 }}
-                                className={`block max-w-[180px] truncate text-left font-semibold xl:max-w-[240px] text-text hover:text-primary ${FOCUS} rounded-control`}
+                                className={`block max-w-[120px] truncate text-left font-semibold xl:max-w-[160px] 2xl:max-w-[240px] text-text hover:text-primary ${FOCUS} rounded-control`}
                               >
                                 {i.client.name}
                               </button>
-                              <span className="block max-w-[180px] truncate text-mention xl:max-w-[240px] text-text-muted" title={i.client.email}>
+                              <span
+                                className="block max-w-[120px] truncate text-mention xl:max-w-[160px] 2xl:max-w-[240px] text-text-muted"
+                                title={i.client.email}
+                              >
                                 {i.client.type === 'Revendeur' ? 'Revendeur' : 'Client final'}
-                                <span className="xl:hidden"> · {i.owner}</span>
-                                {i.client.email ? <span className="max-xl:hidden"> · {i.client.email}</span> : null}
+                                <span className="2xl:hidden"> · {i.owner}</span>
+                                <span className="xl:hidden">
+                                  {i.client.type === 'Revendeur'
+                                    ? ` · ${(subCount.get(i.client.name) ?? 0).toLocaleString('fr-FR')} clients`
+                                    : hasPacks(i) && i.packs[0]
+                                      ? ` · ${packShort(i.packs[0].name)}`
+                                      : ''}
+                                </span>
+                                {i.client.email ? <span className="max-2xl:hidden"> · {i.client.email}</span> : null}
                               </span>
                             </div>
                           </div>
                         </td>
-                        <td className="whitespace-nowrap px-3 py-2 text-text max-xl:hidden">{i.owner}</td>
+                        <td className="whitespace-nowrap px-3 py-2 text-text max-2xl:hidden">{i.owner}</td>
+                        {showContextCol && (
+                          <td
+                            className={`max-w-[130px] whitespace-nowrap px-2 py-2 xl:px-3 2xl:max-w-[160px] ${type === 'Revendeur' ? '' : 'max-xl:hidden'}`}
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {/* Colonne contextuelle : nombre de clients pour un revendeur, pack pour un client final */}
+                            {i.client.type === 'Revendeur' ? (
+                              <button
+                                type="button"
+                                onClick={() => showNetwork(i.client.name)}
+                                title={`Afficher le réseau de ${i.client.name}`}
+                                className={`inline-flex items-center gap-1 rounded-control px-1 font-medium text-primary hover:underline ${FOCUS}`}
+                              >
+                                <Users size={14} aria-hidden="true" />
+                                {(subCount.get(i.client.name) ?? 0).toLocaleString('fr-FR')}
+                                <span className="max-xl:sr-only">clients</span>
+                              </button>
+                            ) : (
+                              <PackCell info={i} />
+                            )}
+                          </td>
+                        )}
                         <td className="px-2 py-2 xl:px-3">
                           <ParcCell info={i} />
                         </td>
@@ -669,21 +821,42 @@ export function ClientsRedesign({
                           <ExpiryCell info={i} windowDays={expiryWindow} />
                         </td>
                         <td className="px-2 py-2 xl:px-3">
-                          <StatusCell info={i} />
+                          <StatusCell info={i} asOf={asOf} />
                         </td>
                         <td className="px-2 py-2 xl:px-3 text-text-muted max-2xl:hidden">
                           {i.lastLogin ? frDateShort(i.lastLogin, asOf) : 'Jamais'}
                         </td>
                         <td className="px-2 py-2 xl:px-3">
-                          <div className="flex justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
+                          <div className="flex justify-end gap-1 xl:gap-1.5" onClick={(e) => e.stopPropagation()}>
+                            <Button
+                              size="compact"
+                              variant="neutral"
+                              onClick={() => setOpenId(i.client.id)}
+                              aria-label={`Voir la fiche de ${i.client.name}`}
+                              title="Voir la fiche"
+                            >
+                              <Eye size={14} aria-hidden="true" /> <span className="sr-only">Voir</span>
+                            </Button>
                             {canAddEdit && (
-                              <Button size="compact" variant="neutral" onClick={() => onEdit(i.client)} aria-label={`Modifier ${i.client.name}`} title="Modifier">
-                                <Pencil size={14} aria-hidden="true" /> <span className="max-2xl:sr-only">Modifier</span>
+                              <Button
+                                size="compact"
+                                variant="neutral"
+                                onClick={() => onEdit(i.client)}
+                                aria-label={`Modifier ${i.client.name}`}
+                                title="Modifier"
+                              >
+                                <Pencil size={14} aria-hidden="true" /> <span className="sr-only">Modifier</span>
                               </Button>
                             )}
                             {canPay && (
-                              <Button size="compact" variant="neutral" onClick={() => onPayment(i.client)} aria-label={`Paiement ${i.client.name}`} title="Paiement / blocage">
-                                <Wallet size={14} aria-hidden="true" /> <span className="max-2xl:sr-only">Paiement</span>
+                              <Button
+                                size="compact"
+                                variant="neutral"
+                                onClick={() => onPayment(i.client)}
+                                aria-label={`Paiement ${i.client.name}`}
+                                title="Paiement / blocage"
+                              >
+                                <Wallet size={14} aria-hidden="true" /> <span className="sr-only">Paiement</span>
                               </Button>
                             )}
                           </div>
@@ -707,10 +880,12 @@ export function ClientsRedesign({
                         <div className="min-w-0">
                           <p className="truncate font-semibold text-text">{i.client.name}</p>
                           <p className="text-mention text-text-muted">
-                            {i.client.type === 'Revendeur' ? 'Revendeur' : 'Client final'} · {i.owner}
+                            {i.client.type === 'Revendeur'
+                              ? `Revendeur · ${(subCount.get(i.client.name) ?? 0).toLocaleString('fr-FR')} clients`
+                              : `Client final · ${i.owner}${hasPacks(i) && i.packs[0] ? ` · ${packShort(i.packs[0].name)}` : ''}`}
                           </p>
                         </div>
-                        <StatusCell info={i} />
+                        <StatusCell info={i} asOf={asOf} />
                       </div>
                       <div className="flex w-full items-end justify-between gap-3">
                         <ParcCell info={i} compact />
@@ -721,14 +896,7 @@ export function ClientsRedesign({
                 ))}
               </ul>
 
-              <Pagination
-                total={filtered.length}
-                page={cur}
-                pages={pages}
-                pageSize={pageSize}
-                onPage={setPage}
-                onPageSize={setPageSize}
-              />
+              <Pagination total={filtered.length} page={cur} pages={pages} pageSize={pageSize} onPage={setPage} onPageSize={setPageSize} />
             </>
           )}
         </section>
@@ -759,22 +927,48 @@ export function ClientsRedesign({
 
 const TH = 'h-row-head px-2 xl:px-3 text-overline uppercase text-text-muted border-b border-border-strong whitespace-nowrap font-semibold';
 
-const QUICK_ORDER: QuickFilter[] = ['all', 'active', 'blocked', 'expiring', 'offline'];
+const QUICK_ORDER: QuickFilter[] = ['all', 'active', 'inactive', 'blocked', 'expiring', 'offline'];
 
 const QUICK_LABEL: Record<QuickFilter, (w: number) => string> = {
   all: () => 'Tous les clients',
   active: () => 'Actifs',
+  inactive: () => 'Non actifs',
   blocked: () => 'Bloqués',
   expiring: (w) => `Échéance ≤ ${w} j`,
-  offline: () => 'Équipements hors ligne'
+  offline: () => 'Équip. hors ligne'
 };
 
 const QUICK_META: Record<QuickFilter, { icon: typeof Users; hint: (w: number) => string; tone: string }> = {
-  all: { icon: Users, hint: () => 'dans le périmètre', tone: 'text-primary bg-primary-50' },
-  active: { icon: BadgeCheck, hint: () => 'abonnement en cours', tone: 'text-success-700 bg-success-50' },
-  blocked: { icon: Lock, hint: () => 'accès suspendu', tone: 'text-danger-700 bg-danger-50' },
-  expiring: { icon: CalendarClock, hint: (w) => `à renouveler sous ${w} jours`, tone: 'text-warning-700 bg-warning-50' },
-  offline: { icon: WifiOff, hint: () => 'au moins un équipement non connecté', tone: 'text-neutral-700 bg-neutral-50' }
+  all: {
+    icon: Users,
+    hint: () => 'dans le périmètre',
+    tone: 'text-primary bg-primary-50'
+  },
+  active: {
+    icon: BadgeCheck,
+    hint: () => `connexion ≤ ${INACTIVITY_DAYS} j`,
+    tone: 'text-success-700 bg-success-50'
+  },
+  inactive: {
+    icon: MoonStar,
+    hint: () => `aucune connexion > ${INACTIVITY_DAYS} j`,
+    tone: 'text-warning-700 bg-warning-50'
+  },
+  blocked: {
+    icon: Lock,
+    hint: () => 'accès suspendu',
+    tone: 'text-danger-700 bg-danger-50'
+  },
+  expiring: {
+    icon: CalendarClock,
+    hint: () => 'à renouveler',
+    tone: 'text-warning-700 bg-warning-50'
+  },
+  offline: {
+    icon: WifiOff,
+    hint: () => 'équipement non connecté',
+    tone: 'text-neutral-700 bg-neutral-50'
+  }
 };
 
 function KpiFilter({
@@ -806,7 +1000,9 @@ function KpiFilter({
       }`}
     >
       <span className="flex items-center justify-between gap-2">
-        <span className={`truncate text-small font-medium ${selected ? 'text-primary' : 'text-text'}`}>{QUICK_LABEL[id](expiryWindow)}</span>
+        <span className={`truncate text-small font-medium ${selected ? 'text-primary' : 'text-text'}`}>
+          {QUICK_LABEL[id](expiryWindow)}
+        </span>
         <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-control ${m.tone}`} aria-hidden="true">
           <Icon size={15} />
         </span>
@@ -827,7 +1023,7 @@ function SortTh({
   sort,
   onSort
 }: {
-  label: string;
+  label: ReactNode;
   k: SortKey;
   sort: { key: SortKey; dir: 1 | -1 };
   onSort: (k: SortKey) => void;

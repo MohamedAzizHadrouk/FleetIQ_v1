@@ -21,7 +21,7 @@ import { StatusTag } from '../../ui/StatusTag';
 import { FOCUS, TRANSITION } from '../../ui/focus';
 import type { ClientInfo } from '../../../utils/clientsKpis';
 import type { ClientProfile, FleetClient, FleetEquipment } from '../../../state/FleetStore';
-import { ExpiryCell, ParcCell, StatusCell, frDate, frDateShort, frIsoDate, initials } from './cells';
+import { ExpiryCell, PackBadge, ParcCell, StatusCell, frDate, frDateShort, frIsoDate, hasPacks, initials } from './cells';
 
 type Tab = 'clients' | 'equipements' | 'infos';
 
@@ -133,10 +133,11 @@ export function ClientDrawer({
                 {c.name}
               </h2>
               <div className="mt-1 flex flex-wrap items-center gap-1.5 text-mention text-text-muted">
-                <StatusCell info={info} />
+                <StatusCell info={info} asOf={asOf} />
                 <span>{isReseller ? 'Revendeur' : 'Client final'}</span>
                 <span aria-hidden="true">·</span>
                 <span>Propriétaire : {info.owner}</span>
+                {hasPacks(info) && info.packs.map((p) => <PackBadge key={p.packId} name={p.name} />)}
               </div>
             </div>
             <button
@@ -240,7 +241,7 @@ export function ClientDrawer({
                               {s.assigned ? `${s.connected} / ${s.assigned} équip. connectés` : 'Aucun équipement'} · échéance {frIsoDate(s.client.expiry)}
                             </p>
                           </div>
-                          <StatusCell info={s} />
+                          <StatusCell info={s} asOf={asOf} />
                           <ChevronRight size={16} className="text-text-muted" aria-hidden="true" />
                         </button>
                       </li>
@@ -265,7 +266,7 @@ export function ClientDrawer({
                             <div className="min-w-0 flex-1">
                               <p className="truncate font-mono text-small text-text">{e.serial}</p>
                               <p className="truncate text-mention text-text-muted">
-                                {(e.packId != null && packName.get(e.packId)) || 'Sans pack'}
+                                {info.client.reseller === 'Tunav' && !isReseller ? (e.packId != null && packName.get(e.packId)) || 'Sans pack' : 'Équipement'}
                                 {e.car ? ` · ${e.car}` : ''}
                                 {isReseller && e.client ? ` · ${e.client}` : ''}
                               </p>
