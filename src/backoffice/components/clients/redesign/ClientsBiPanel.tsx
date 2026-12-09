@@ -27,7 +27,6 @@ type Props = {
   expiryWindow: number;
   asOf: Date;
   onActivity: (a: ActivityBucket) => void;
-  onPack: (packId: string) => void;
   onMonth: (ym: string) => void;
   onOpenClient: (id: number) => void;
 };
@@ -36,7 +35,7 @@ type Props = {
  * Vue BI de Gestion Clients : répartition réseau par propriétaire.
  * Les étiquettes « Propriétaires » pilotent le même filtre que la liste.
  */
-export function ClientsBiPanel({ rows, owner, onOwner, expiryWindow, asOf, onActivity, onPack, onMonth, onOpenClient }: Props) {
+export function ClientsBiPanel({ rows, owner, onOwner, expiryWindow, asOf, onActivity, onMonth, onOpenClient }: Props) {
   const [view, setView] = useState<'cards' | 'table'>('cards');
 
   const stats = useMemo<OwnerStat[]>(() => {
@@ -61,6 +60,7 @@ export function ClientsBiPanel({ rows, owner, onOwner, expiryWindow, asOf, onAct
   }, [rows, expiryWindow]);
 
   const total = rows.length;
+
   const maxBlockedPct = Math.max(1, ...stats.map((s) => (s.clients ? s.blocked / s.clients : 0)));
   const maxExp = Math.max(1, ...stats.map((s) => s.expiring));
   const pctOf = (a: number, b: number) => (b ? Math.round((a * 100) / b) : 0);
@@ -196,30 +196,37 @@ export function ClientsBiPanel({ rows, owner, onOwner, expiryWindow, asOf, onAct
           </div>
         ) : null}
 
-        {/* Compléments : renouvellements, activité, packs, priorités (suivent le propriétaire choisi) */}
+        {/* Compléments : renouvellements, activité, clients bloqués (suivent le propriétaire choisi) */}
         {view === 'cards' && (
           <ClientsBiInsights
             rows={owner ? rows.filter((i) => i.owner === owner) : rows}
             asOf={asOf}
             onActivity={onActivity}
-            onPack={onPack}
             onMonth={onMonth}
             onOpenClient={onOpenClient}
+            ownerColor={new Map(stats.map((x) => [x.owner, x.color]))}
           />
         )}
 
-        {/* Connectés · Bloqués · Échéances (toujours visible en mode tableau, sous les graphiques sinon) */}
+        {/* Synthèse par propriétaire (toujours visible en mode tableau, sous les graphiques sinon) */}
         <div className={view === 'cards' ? 'mt-4' : ''}>
-          <h4 className="mb-1 text-small font-medium text-text">
-            Connectés · Bloqués · Échéances ≤ {expiryWindow} j
-          </h4>
-          <p className="mb-2 text-mention text-text-muted">Plus la teinte est soutenue, plus la valeur est à surveiller.</p>
-          <div className="overflow-x-auto">
+          <div className="mb-2 flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <h4 className="text-small font-medium text-text">Synthèse par propriétaire</h4>
+              <p className="text-mention text-text-muted">
+                Clients, équipements, connexion, blocages et échéances ≤ {expiryWindow} j · plus la teinte est soutenue, plus la valeur est à
+                surveiller · cliquez sur une ligne pour filtrer
+              </p>
+            </div>
+          </div>
+          <div className="overflow-x-auto rounded-card border border-border">
             <table className="w-full text-small">
               <thead>
                 <tr className="bg-surface-muted text-left text-overline uppercase text-text-muted">
                   <th className="h-row-head px-3">Propriétaire</th>
-                  <th className="h-row-head px-3 text-center">Équip. connectés</th>
+                  <th className="h-row-head px-3 text-right">Clients</th>
+                  <th className="h-row-head px-3 text-right">Équipements</th>
+                  <th className="h-row-head px-3 text-center">Connectés</th>
                   <th className="h-row-head px-3 text-center">Bloqués</th>
                   <th className="h-row-head px-3 text-center">Échéances ≤ {expiryWindow} j</th>
                 </tr>
@@ -228,23 +235,36 @@ export function ClientsBiPanel({ rows, owner, onOwner, expiryWindow, asOf, onAct
                 {stats.map((s) => {
                   const conn = pctOf(s.connected, s.equipments);
                   const bl = s.clients ? s.blocked / s.clients : 0;
+                  const direct = s.owner.startsWith('Tunav');
                   return (
                     <tr
                       key={s.owner}
                       onClick={() => onOwner(owner === s.owner ? '' : s.owner)}
-                      className={`cursor-pointer border-b border-border last:border-0 ${TRANSITION} hover:bg-primary-50/60 ${owner === s.owner ? 'bg-primary-50' : ''}`}
+                      className={`cursor-pointer border-t border-border ${TRANSITION} hover:bg-primary-50/60 ${owner === s.owner ? 'bg-primary-50' : ''}`}
                     >
-                      <td className="px-3 py-1.5">
-                        <span className="inline-flex items-center gap-2">
-                          <span className="h-2.5 w-2.5 rounded-full" style={{ background: s.color }} aria-hidden="true" />
-                          {s.owner}
+                      <td className="px-3 py-2">
+                        <span className="flex items-center gap-2.5">
+                          <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: s.color }} aria-hidden="true" />
+                          <span className="min-w-0">
+                            <span className="block truncate text-text">{s.owner}</span>
+                            <span className="block text-mention text-text-muted">{direct ? 'Clients directs et revendeurs' : 'Revendeur'}</span>
+                          </span>
                         </span>
+                      </td>
+                      <td className="px-3 py-2 text-right">
+                        <span className="font-mono text-text">{s.clients.toLocaleString('fr-FR')}</span>
+                        <span className="block text-mention text-text-muted">{pctOf(s.clients, total)} % du réseau</span>
+                      </td>
+                      <td className="px-3 py-2 text-right">
+                        <span className="font-mono text-text">{s.equipments.toLocaleString('fr-FR')}</span>
+                        <span className="block text-mention text-text-muted">{s.connected.toLocaleString('fr-FR')} connectés</span>
                       </td>
                       <HeatCell
                         text={s.equipments ? `${conn} %` : '—'}
                         // moins de connexions = plus soutenu
                         level={s.equipments ? (100 - conn) / 40 : 0}
                         rgb="8,72,254"
+                        bar={s.equipments ? conn : undefined}
                       />
                       <HeatCell text={`${s.blocked} · ${pctOf(s.blocked, s.clients)} %`} level={bl / maxBlockedPct} rgb="198,40,40" />
                       <HeatCell text={String(s.expiring)} level={s.expiring / maxExp} rgb="180,83,9" />
@@ -290,12 +310,17 @@ function OwnerTag({
   );
 }
 
-function HeatCell({ text, level, rgb }: { text: string; level: number; rgb: string }) {
+function HeatCell({ text, level, rgb, bar }: { text: string; level: number; rgb: string; bar?: number }) {
   const a = Math.max(0.05, Math.min(1, level)) * 0.28;
   return (
-    <td className="px-1.5 py-1">
+    <td className="px-1.5 py-1.5">
       <div className="rounded-control px-2 py-1.5 text-center font-mono text-text" style={{ background: `rgba(${rgb},${a})` }}>
         {text}
+        {bar != null && (
+          <div className="mx-auto mt-1 h-1 w-full max-w-[120px] overflow-hidden rounded-pill bg-surface/70" aria-hidden="true">
+            <div className="h-full rounded-pill" style={{ width: `${bar}%`, background: `rgb(${rgb})` }} />
+          </div>
+        )}
       </div>
     </td>
   );

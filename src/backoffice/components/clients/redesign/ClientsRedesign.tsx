@@ -483,10 +483,6 @@ export function ClientsRedesign({
               setActivity(a);
               setMoreOpen(true);
             }}
-            onPack={(id) => {
-              setPack(id);
-              setMoreOpen(true);
-            }}
             onMonth={(m) => {
               setExpiryMonth(m);
             }}
@@ -496,6 +492,7 @@ export function ClientsRedesign({
 
         {/* ---------------- Liste ---------------- */}
         <section
+          id="clients-list"
           aria-labelledby="clients-list-title"
           className="min-w-0 overflow-hidden rounded-card border border-border bg-surface shadow-card"
         >
