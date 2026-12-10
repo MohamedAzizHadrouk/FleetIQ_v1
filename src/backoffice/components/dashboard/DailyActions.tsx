@@ -18,7 +18,7 @@ const BLOCKED_ROUTE = '?statut=off';
 const RENEW_ROUTE = '?detail=renew';
 export const TUNAV_SIM_OVER_ROUTE = '?conso=over&own=tunav#conso';
 
-export function dailyActions(data: DashboardData) {
+export function dailyActions(data: DashboardData, packRenewals = 0) {
   const value = (key: string) => data.kpis.find(kpi => kpi.snapshotKey === key)?.value ?? 0;
   const remaining = (key: string) => {
     const kpi = data.kpis.find(item => item.snapshotKey === key);
@@ -32,7 +32,7 @@ export function dailyActions(data: DashboardData) {
   if (data.scope.kind === 'network') {
     actions.push(
       { metric:'pucesInstallees', label:'Puces en surconsommation · Tunav', count:SIM_OVER.length, tone:'danger', route:'sims', search:TUNAV_SIM_OVER_ROUTE },
-      { metric:'packsVendus30', label:'Clients avec pack à renouveler · Tunav', count:1, tone:'warning', route:'subscriptions', search:RENEW_ROUTE },
+      { metric:'packsVendus30', label:'Clients avec pack à renouveler · Tunav', count:packRenewals, tone:'warning', route:'subscriptions', search:RENEW_ROUTE },
     );
   } else {
     actions.push({ metric:'echeances30', label:'Clients à renouveler dans 30 j', count:value('echeances30'), tone:'warning', route:'clients', search:'?ech=1' });

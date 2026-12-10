@@ -17,7 +17,9 @@ import { TopSimOverconsumption } from '../components/dashboard/TopSimOverconsump
 import { PageChrome, PageShell, SectionRule } from '../components/shell/PageShell';
 import { useFleetStore } from '../state/FleetStore';
 import { buildMaquetteDashboard } from '../state/mock/maquetteDashboard';
-import { startOfDay, toIsoDate } from '../state/mock/dates';
+import { addDays, startOfDay, toIsoDate } from '../state/mock/dates';
+import { isTunavPackClient, packRenewalOffset, packSales } from '../state/mock/clientPacks';
+import { clientStateAt } from '../utils/clientsKpis';
 import { useBackofficeRole } from '../hooks/useBackofficePermissions';
 import { canAccessRoute, type BackofficeRouteKey } from '../utils/backofficePermissions';
 import {
@@ -40,7 +42,7 @@ function Section({ id, title, children }: { id: string; title: string; children:
 }
 
 export function DashboardPage() {
-  const { currentUserName } = useFleetStore();
+  const { currentUserName, clients, packs, equipments, offerChanges, dashboardSettings } = useFleetStore();
   const role = useBackofficeRole();
   const isReseller = role === 'revendeur';
   const canOpen = useCallback((route: BackofficeRouteKey) => (role ? canAccessRoute(role, route) : false), [role]);
@@ -54,11 +56,65 @@ export function DashboardPage() {
     [isReseller, currentUserName]
   );
 
-  // Données de la maquette validée Main-v3 (mêmes chiffres que la maquette)
-  const data = useMemo(() => buildMaquetteDashboard(scope, asOf), [scope, asOf]);
+  const subscriptionStats = useMemo(() => {
+    const direct = clients.filter(isTunavPackClient);
+    const sales = packSales(direct, offerChanges);
+    const soldWithin30 = (end: Date) => {
+      const from = toIsoDate(addDays(end, -29));
+      const to = toIsoDate(end);
+      return sales.filter(({ date }) => date >= from && date <= to).length;
+    };
+    const directNames = new Set(direct.map((client) => client.name));
+    const counts = new Map<number, number>();
+    for (const e of equipments) {
+      if (e.packId != null && directNames.has(e.client)) counts.set(e.packId, (counts.get(e.packId) ?? 0) + 1);
+    }
+    const rank = packs.map((pack) => {
+      const clients = direct.filter((client) => client.packs.some(({ packId }) => packId === pack.id)).length;
+      return { packId: pack.id, name: pack.name, clients, tunav: clients, resellers: 0, equipments: counts.get(pack.id) ?? 0 };
+    }).sort((a, b) => b.clients - a.clients || b.equipments - a.equipments);
+    return {
+      rank,
+      sold: soldWithin30(asOf),
+      previous: soldWithin30(addDays(asOf, -30)),
+      lastYear: soldWithin30(new Date(asOf.getFullYear() - 1, asOf.getMonth(), asOf.getDate())),
+      renewals: direct.filter((client) => packRenewalOffset(client, asOf, 30, 0) != null).length,
+      urgent: direct.flatMap((client) => {
+        const days = packRenewalOffset(client, asOf, 10, 0);
+        return days != null && clientStateAt(client, asOf, dashboardSettings.graceDays) === 'active' ? [{ client, days }] : [];
+      }),
+      clientsWithPacks: direct.filter((client) => client.packs.length).length,
+      assignments: direct.reduce((sum, client) => sum + client.packs.length, 0)
+    };
+  }, [clients, packs, equipments, offerChanges, asOf, dashboardSettings.graceDays]);
+  const data = useMemo(() => {
+    const demo = buildMaquetteDashboard(scope, asOf);
+    if (scope.kind !== 'network') return demo;
+    const s = subscriptionStats;
+    return {
+      ...demo,
+      packRank: s.rank,
+      packClientsTotal: s.clientsWithPacks,
+      kpis: demo.kpis.map<GoalKpi>((k) => k.snapshotKey === 'packsVendus30' ? {
+        ...k,
+        label: 'Packs vendus · 30 j · Tunav',
+        value: s.sold,
+        info: s.rank[0]?.clients ? `${s.rank[0].name} en tête` : 'Aucun pack',
+        context: `${fmt(s.assignments)} affectations pour ${fmt(s.clientsWithPacks)} clients`,
+        table: { headers: ['Pack', 'Clients distincts', 'Équipements'], rows: s.rank.map((pack) => [pack.name, pack.clients, pack.equipments]) },
+        prev: { m30: [s.previous], y1: [s.lastYear] }
+      } : k),
+      todo: demo.todo.flatMap((item) => item.id !== 'expire10' ? [item] : s.urgent.length ? [{
+        ...item,
+        count: s.urgent.length,
+        detail: 'Clients directs avec au moins une échéance de pack dans les 10 prochains jours.',
+        table: { headers: ['Client', 'Échéance'], rows: s.urgent.map(({ client, days }) => [client.name, `J-${days}`]) }
+      }] : [])
+    };
+  }, [scope, asOf, subscriptionStats]);
 
   const [kpiDetailId, setKpiDetailId] = useState<string | null>(null);
-  const actionsForToday = dailyActions(data).filter(action => canOpen(action.route));
+  const actionsForToday = dailyActions(data, subscriptionStats.renewals).filter(action => canOpen(action.route));
 
   /* ---------- fenêtres de détail ---------- */
   const kpiSpec = (k: GoalKpi): DetailSpec => {
@@ -169,7 +225,7 @@ export function DashboardPage() {
             }`}
           >
             {data.kpis.map((k) => (
-              <GoalKpiCard key={k.id} kpi={k} onOpen={() => openKpi(k)}
+              <GoalKpiCard key={k.id} kpi={k} compare={null} onOpen={() => openKpi(k)}
                 action={actionsForToday.filter(item => item.metric === k.snapshotKey).map(item => <DashboardKpiAction key={item.metric} action={item} />)} />
             ))}
           </div>

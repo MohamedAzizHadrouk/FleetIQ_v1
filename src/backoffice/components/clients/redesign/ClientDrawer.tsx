@@ -309,6 +309,23 @@ export function ClientDrawer({
                   />
                   <InfoRow icon={Globe} label="Décalage horaire" value={profile?.timezone} />
                 </InfoGroup>
+                {hasPacks(info) && (
+                  <section aria-labelledby="fiche-packs-title">
+                    <h3 id="fiche-packs-title" className="mb-1.5 text-overline uppercase text-text-muted">Packs du client</h3>
+                    {c.packs.length ? (
+                      <ul className="divide-y divide-border rounded-card border border-border px-3">
+                        {c.packs.map((assignment) => (
+                          <li key={assignment.packId} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                            <PackBadge name={packName.get(assignment.packId) ?? `Pack ${assignment.packId}`} />
+                            <span className="text-mention text-text-muted">
+                              Affecté le {frIsoDate(assignment.assignedAt)} · Échéance {frIsoDate(assignment.expiresAt ?? c.expiry)}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : <p className="text-small text-text-muted">Sans pack</p>}
+                  </section>
+                )}
                 <InfoGroup title="Compte">
                   <InfoRow icon={UserRound} label="Identifiant" value={profile?.username} />
                   <InfoRow icon={CalendarClock} label="Créé le" value={frIsoDate(c.createdAt)} />

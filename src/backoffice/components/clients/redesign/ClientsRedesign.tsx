@@ -819,8 +819,8 @@ export function ClientsRedesign({
                                 <span className="xl:hidden">
                                   {i.client.type === 'Revendeur'
                                     ? ` · ${(subCount.get(i.client.name) ?? 0).toLocaleString('fr-FR')} clients`
-                                    : hasPacks(i) && i.packs[0]
-                                      ? ` · ${packShort(i.packs[0].name)}`
+                                    : hasPacks(i) && i.packs.length
+                                      ? ` · ${i.packs.map((p) => packShort(p.name)).join(' + ')}`
                                       : ''}
                                 </span>
                                 {i.client.email ? <span className="max-2xl:hidden"> · {i.client.email}</span> : null}
@@ -919,8 +919,9 @@ export function ClientsRedesign({
                           <p className="text-mention text-text-muted">
                             {i.client.type === 'Revendeur'
                               ? `Revendeur · ${(subCount.get(i.client.name) ?? 0).toLocaleString('fr-FR')} clients`
-                              : `Client final · ${i.owner}${hasPacks(i) && i.packs[0] ? ` · ${packShort(i.packs[0].name)}` : ''}`}
+                              : `Client final · ${i.owner}`}
                           </p>
+                          {hasPacks(i) && <div className="mt-1"><PackCell info={i} /></div>}
                         </div>
                         <StatusCell info={i} asOf={asOf} />
                       </div>
