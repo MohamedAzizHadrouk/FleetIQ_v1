@@ -12,11 +12,14 @@ Toutes les données affichées sont fictives (store React de l'application).
 | v1 | Nouvel écran React : liste unique, indicateurs-filtres, fiche en panneau latéral, états, mobile, Poppins |
 | v2 | Retour de la vue **BI** (répartition par propriétaire) dans le nouvel écran |
 | v3 | Filtre **Revendeur** en cascade + **filtres avancés** (Pack, Échéance, Dernière connexion, Équipements) |
+| v11 | Clients bloqués en tableau compact paginé, retrait du « Total réseau » |
+| v10 | Vue BI : tous les clients bloqués avec pagination, retrait de « Répartition par pack » |
+| v9 | Vue BI : **Synthèse par propriétaire** (clients, équipements, total réseau) + bloc **Clients bloqués** |
 | v8 | Packs réservés aux **clients directs Tunav** + badges de pack premium |
 | v7 | Statut **Non actif** (indicateur, filtre, étiquette) + colonne **Pack** |
 | v6 | Barre de filtres épurée : icônes Filtres / Réinitialiser, badge de résultats, menus synchronisés avec les indicateurs, actions en icônes |
 | v5 | Retours équipe : filtre **Statut**, colonne **Nb de clients**, action **Voir la fiche** (œil) |
-| v4 | Vue BI enrichie : **Échéances des 6 prochains mois**, **Activité des utilisateurs**, **Répartition par pack**, **Clients prioritaires** |
+| v4 | Vue BI enrichie : **Échéances des 6 prochains mois**, **Activité des utilisateurs**, **Répartition par pack**, **Clients prioritaires** (les deux derniers remplacés en v9 / v10) |
 
 ---
 
@@ -203,6 +206,55 @@ Ajustements de mise en page pour garder le tableau sans défilement horizontal �
 | Vision | œil | violet → Bleu Ciel |
 | Mechanic | clé | ambre |
 Une offre inconnue garde un badge neutre (pictogramme colis). Les barres de la vue BI reprennent la couleur de l'offre.
+
+---
+
+## v9 — Vue BI : synthèse par propriétaire et clients bloqués (retours équipe)
+
+**Synthèse par propriétaire** (ancien tableau « Connectés · Bloqués · Échéances »)
+| Colonne | Contenu |
+|---|---|
+| Propriétaire | pastille de couleur + type (« Clients directs et revendeurs » pour Tunav, « Revendeur ») |
+| Clients | nombre + part du réseau (%) |
+| Équipements | nombre + nombre connectés |
+| Connectés | % avec teinte et mini-barre de progression |
+| Bloqués | nombre · % (teinte rouge) |
+| Échéances ≤ 30 j | nombre (teinte ambre) |
+- Ligne **Total réseau** en pied de tableau.
+- Clic sur une ligne = filtre la page sur ce propriétaire (inchangé).
+
+**Clients bloqués** (remplace « Clients prioritaires »)
+- Résumé : nombre de bloqués directs Tunav / chez des revendeurs, équipements concernés.
+- Liste des 6 plus récents : initiales, **nom du client**, échéance et équipements, **propriétaire** en étiquette (« Tunav · direct » en bleu, ou nom du revendeur avec sa couleur de la vue BI).
+- Clic sur un client = ouvre sa fiche (avec l'action Débloquer / paiement).
+- **Voir tous les bloqués dans la liste** : règle le filtre Statut sur Bloqués et fait défiler jusqu'au tableau.
+- État vide : « Aucun client bloqué dans ce périmètre ».
+
+---
+
+## v10 — Clients bloqués complets, sans « Répartition par pack » (retours équipe)
+
+- **Clients bloqués** : tous les clients bloqués du périmètre sont listés (plus seulement les 6 plus récents), sur toute la largeur de la vue BI, en 2 colonnes sur grand écran.
+- **Pagination** dès qu'il y a plus de 8 clients bloqués : « 1–8 sur 14 », boutons précédent / suivant, « 1 / 2 ». Retour automatique à la page 1 quand on change de propriétaire.
+- Tout se consulte dans le bloc : plus de lien vers le tableau ; un clic sur un client ouvre directement sa fiche.
+- Bloc **Répartition par pack** retiré de la vue BI (les packs restent visibles dans la colonne Pack et le filtre Pack de la liste).
+
+---
+
+## v11 — Clients bloqués en tableau, synthèse sans total (retours équipe)
+
+**Clients bloqués** : la liste en deux colonnes est remplacée par un **tableau compact**, plus lisible et plus facile à parcourir.
+| Colonne | Contenu |
+|---|---|
+| Client | initiales (rouge) + nom + type (client final / revendeur) |
+| Propriétaire | étiquette « Tunav · direct » ou nom du revendeur |
+| Échéance | date |
+| Équipements | nombre (— pour un revendeur) |
+| › | la ligne entière ouvre la fiche (souris ou clavier : Entrée) |
+- **Pagination** par 5 lignes, affichée seulement quand il y a plus de 5 clients bloqués (« 1–5 sur 6 », précédent / suivant).
+- « 6 au total » retiré : le nombre est déjà dans l'étiquette rouge en haut à droite.
+
+**Synthèse par propriétaire** : ligne **Total réseau** retirée.
 
 ---
 
