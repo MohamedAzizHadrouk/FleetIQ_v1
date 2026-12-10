@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { Building2, ChevronLeft, ChevronRight, Lock, ShieldCheck, Store } from 'lucide-react';
-import { StatusTag } from '../../ui/StatusTag';
+import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Building2, ChevronLeft, ChevronRight, Store } from 'lucide-react';
 import { FOCUS, TRANSITION } from '../../ui/focus';
 import type { ClientInfo } from '../../../utils/clientsKpis';
-import { ACTIVITY_LABEL, activityBucket, frIsoDate, initials, monthLabel, type ActivityBucket } from './cells';
+import { ACTIVITY_LABEL, activityBucket, clientState, monthLabel, type ActivityBucket, type ClientState } from './cells';
 
 type Props = {
   /** Clients du périmètre (propriétaire choisi dans la vue BI, sinon tout le réseau) */
@@ -12,13 +11,21 @@ type Props = {
   asOf: Date;
   onActivity: (a: ActivityBucket) => void;
   onMonth: (ym: string) => void;
-  onOpenClient: (id: number) => void;
+  owner: string;
+  onStatusOwner: (owner: string, status: ClientState) => void;
   /** Couleur de chaque propriétaire (même repère que la vue BI) */
   ownerColor: Map<string, string>;
 };
 
 const MONTHS = 6;
-const BLOCKED_PAGE = 5;
+const STATUS_PAGE_SIZE = 5;
+const CLIENT_STATUSES: { key: ClientState; label: string; color: string }[] = [
+  { key: 'blocked', label: 'Bloqués', color: '#C62828' },
+  { key: 'active', label: 'Actifs', color: '#1B7F3B' },
+  { key: 'inactive', label: 'Non actifs', color: '#B45309' }
+];
+const formatCount = new Intl.NumberFormat('fr-FR');
+const formatShare = new Intl.NumberFormat('fr-FR', { style: 'percent', maximumFractionDigits: 1 });
 const ACTIVITY_ORDER: ActivityBucket[] = ['j7', 'j8_30', 'plus30', 'jamais'];
 const ACTIVITY_STYLE: Record<ActivityBucket, { color: string; short: string }> = {
   j7: { color: '#1B7F3B', short: '≤ 7 j' },
@@ -31,9 +38,9 @@ const ym = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(
 
 /**
  * Compléments BI : chaque bloc répond à une question d’action
- * et un clic filtre la liste (ou ouvre la fiche).
+ * et permet de filtrer la liste.
  */
-export function ClientsBiInsights({ rows, asOf, onActivity, onMonth, onOpenClient, ownerColor }: Props) {
+export function ClientsBiInsights({ rows, asOf, onActivity, onMonth, owner, onStatusOwner, ownerColor }: Props) {
   /* 1. Échéances des 6 prochains mois (clients encore actifs) */
   const months = useMemo(() => {
     const list = Array.from({ length: MONTHS }, (_, k) => {
@@ -60,30 +67,10 @@ export function ClientsBiInsights({ rows, asOf, onActivity, onMonth, onOpenClien
     return n;
   }, [rows, asOf]);
 
-  /* 4. Clients bloqués : les plus récemment bloqués d’abord */
-  const blocked = useMemo(() => {
-    const list = rows
-      .filter((i) => !i.active)
-      .sort((a, b) => (b.client.expiry ?? '').localeCompare(a.client.expiry ?? '') || a.client.name.localeCompare(b.client.name));
-    return {
-      list,
-      total: list.length,
-      direct: list.filter((i) => i.owner.startsWith('Tunav')).length,
-      equipments: list.reduce((t, i) => t + (i.client.type === 'Revendeur' ? 0 : i.assigned), 0)
-    };
-  }, [rows]);
-
-  // Pagination des clients bloqués (revient à la page 1 quand le périmètre change)
-  const [bPage, setBPage] = useState(1);
-  useEffect(() => setBPage(1), [rows]);
-  const bPages = Math.max(1, Math.ceil(blocked.total / BLOCKED_PAGE));
-  const bCur = Math.min(bPage, bPages);
-  const bRows = blocked.list.slice((bCur - 1) * BLOCKED_PAGE, bCur * BLOCKED_PAGE);
-
   const pct = (a: number) => (rows.length ? Math.round((a * 100) / rows.length) : 0);
 
   return (
-    <div className="mt-4 grid gap-4 lg:grid-cols-2">
+    <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
       {/* 1. Renouvellements */}
       <Block
         title={`Échéances des ${MONTHS} prochains mois`}
@@ -142,131 +129,176 @@ export function ClientsBiInsights({ rows, asOf, onActivity, onMonth, onOpenClien
         </ul>
       </Block>
 
-      {/* 3. Clients bloqués : tableau compact, une ligne par client, pagination quand la liste s’allonge */}
-      <Block
-        wide
-        title="Clients bloqués"
-        hint={
-          blocked.total
-            ? `${blocked.direct} direct(s) Tunav · ${blocked.total - blocked.direct} chez des revendeurs · ${blocked.equipments.toLocaleString('fr-FR')} équipement(s) concernés · cliquez sur un client pour ouvrir sa fiche`
-            : 'Accès suspendu (paiement ou abonnement expiré)'
-        }
-        right={<StatusTag label={`${blocked.total} bloqué${blocked.total > 1 ? 's' : ''}`} family="danger" icon={Lock} />}
-      >
-        {blocked.total === 0 ? (
-          <div className="flex flex-col items-center gap-2 py-6 text-center">
-            <span className="grid h-10 w-10 place-items-center rounded-full bg-success-50 text-success" aria-hidden="true">
-              <ShieldCheck size={18} />
-            </span>
-            <p className="text-small text-text-muted">Aucun client bloqué dans ce périmètre.</p>
-          </div>
-        ) : (
-          <div className="overflow-hidden rounded-card border border-border">
-            <div className="overflow-x-auto">
-              <table className="w-full text-small">
-                <thead>
-                  <tr className="bg-surface-muted text-left text-overline uppercase text-text-muted">
-                    <th className="h-row-head px-3 font-semibold">Client</th>
-                    <th className="h-row-head px-3 font-semibold">Propriétaire</th>
-                    <th className="h-row-head px-3 font-semibold">Échéance</th>
-                    <th className="h-row-head px-3 text-right font-semibold">Équipements</th>
-                    <th className="h-row-head w-10 px-3">
-                      <span className="sr-only">Ouvrir</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {bRows.map((i) => {
-                    const direct = i.owner.startsWith('Tunav');
-                    return (
-                      <tr
-                        key={i.client.id}
-                        tabIndex={0}
-                        role="button"
-                        aria-label={`Ouvrir la fiche de ${i.client.name}`}
-                        onClick={() => onOpenClient(i.client.id)}
-                        onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onOpenClient(i.client.id))}
-                        className={`group h-row cursor-pointer border-t border-border ${TRANSITION} hover:bg-primary-50/60 focus-visible:bg-primary-50 focus-visible:outline-none`}
-                      >
-                        <td className="px-3 py-2">
-                          <span className="flex items-center gap-2.5">
-                            <span
-                              className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-danger-50 text-mention font-semibold text-danger-700"
-                              aria-hidden="true"
-                            >
-                              {initials(i.client.name)}
-                            </span>
-                            <span className="min-w-0">
-                              <span className="block truncate font-medium text-text group-hover:text-primary">{i.client.name}</span>
-                              <span className="block text-mention text-text-muted">{i.client.type === 'Revendeur' ? 'Revendeur' : 'Client final'}</span>
-                            </span>
-                          </span>
-                        </td>
-                        <td className="px-3 py-2">
-                          <OwnerChip owner={i.owner} direct={direct} color={ownerColor.get(i.owner)} />
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2 text-text">{frIsoDate(i.client.expiry)}</td>
-                        <td className="px-3 py-2 text-right font-mono text-text">
-                          {i.client.type === 'Revendeur' ? '—' : i.assigned.toLocaleString('fr-FR')}
-                        </td>
-                        <td className="px-3 py-2 text-right">
-                          <ChevronRight size={16} className="inline text-text-muted group-hover:text-primary" aria-hidden="true" />
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-            {bPages > 1 && (
-              <div className="flex items-center justify-between gap-2 border-t border-border bg-surface-muted/40 px-3 py-2">
-                <span className="text-mention text-text-muted">
-                  {(bCur - 1) * BLOCKED_PAGE + 1}–{Math.min(bCur * BLOCKED_PAGE, blocked.total)} sur {blocked.total}
-                </span>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    aria-label="Page précédente des clients bloqués"
-                    disabled={bCur <= 1}
-                    onClick={() => setBPage(bCur - 1)}
-                    className={`grid h-7 w-7 place-items-center rounded-control border border-border bg-surface text-text disabled:opacity-40 ${FOCUS} ${TRANSITION} enabled:hover:border-accent`}
-                  >
-                    <ChevronLeft size={14} aria-hidden="true" />
-                  </button>
-                  <span className="min-w-[44px] text-center text-mention text-text">
-                    {bCur} / {bPages}
-                  </span>
-                  <button
-                    type="button"
-                    aria-label="Page suivante des clients bloqués"
-                    disabled={bCur >= bPages}
-                    onClick={() => setBPage(bCur + 1)}
-                    className={`grid h-7 w-7 place-items-center rounded-control border border-border bg-surface text-text disabled:opacity-40 ${FOCUS} ${TRANSITION} enabled:hover:border-accent`}
-                  >
-                    <ChevronRight size={14} aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-      </Block>
+      <ClientStatusBreakdown rows={rows} asOf={asOf} owner={owner} onStatusOwner={onStatusOwner} ownerColor={ownerColor} />
     </div>
   );
 }
 
+function ClientStatusBreakdown({ rows, asOf, owner, onStatusOwner, ownerColor }: Pick<Props, 'rows' | 'asOf' | 'owner' | 'onStatusOwner' | 'ownerColor'>) {
+  const [selected, setSelected] = useState<ClientState>('blocked');
+  const [page, setPage] = useState(1);
+  useEffect(() => setPage(1), [rows, asOf]);
+
+  const groups = useMemo(() => {
+    const byStatus: Record<ClientState, Map<string, number>> = {
+      blocked: new Map(),
+      active: new Map(),
+      inactive: new Map()
+    };
+    for (const row of rows) {
+      const counts = byStatus[clientState(row, asOf)];
+      counts.set(row.owner, (counts.get(row.owner) ?? 0) + 1);
+    }
+
+    return CLIENT_STATUSES.map((status) => {
+      const owners = Array.from(byStatus[status.key], ([name, count]) => ({ name, count }))
+        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'fr'));
+      const count = owners.reduce((sum, group) => sum + group.count, 0);
+      return { ...status, owners, count, share: formatShare.format(rows.length ? count / rows.length : 0) };
+    });
+  }, [rows, asOf]);
+  const selectedGroup = groups.find((group) => group.key === selected) ?? groups[0];
+  const segments = groups.filter((group) => group.count > 0);
+  const totalOwners = selectedGroup.owners.length;
+  const pages = Math.max(1, Math.ceil(totalOwners / STATUS_PAGE_SIZE));
+  const currentPage = Math.min(page, pages);
+  const offset = (currentPage - 1) * STATUS_PAGE_SIZE;
+  const visibleOwners = selectedGroup.owners.slice(offset, offset + STATUS_PAGE_SIZE);
+  const paginationClass = `grid h-7 w-7 place-items-center rounded-control border border-border bg-surface text-text disabled:opacity-40 ${FOCUS} ${TRANSITION} enabled:hover:border-accent`;
+
+  function selectStatus(status: ClientState) {
+    setSelected(status);
+    setPage(1);
+  }
+
+  return (
+    <Block wide title="Répartition des clients par statut" hint="Choisissez un statut, puis cliquez sur un propriétaire pour filtrer la liste des clients.">
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(240px,1fr)_minmax(0,2fr)]">
+        <div className="min-w-0">
+          <div className="relative mx-auto h-40 w-40">
+            {segments.length ? (
+              <div className="h-full w-full" aria-hidden="true">
+                <ResponsiveContainer>
+                  <PieChart>
+                    <Pie
+                      data={segments}
+                      dataKey="count"
+                      nameKey="label"
+                      innerRadius="61%"
+                      outerRadius="100%"
+                      paddingAngle={segments.length > 1 ? 2 : 0}
+                      stroke="none"
+                      isAnimationActive={false}
+                      rootTabIndex={-1}
+                      className="cursor-pointer"
+                      onClick={(_, index) => selectStatus(segments[index].key)}
+                    >
+                      {segments.map((segment) => (
+                        <Cell key={segment.key} fill={segment.color} opacity={selected === segment.key ? 1 : 0.55} />
+                      ))}
+                    </Pie>
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+            ) : (
+              <div className="absolute inset-2 rounded-full border-[25px] border-surface-muted" aria-hidden="true" />
+            )}
+            <div className="pointer-events-none absolute inset-0 grid place-content-center text-center">
+              <span className="font-mono text-[24px] leading-none text-text">{formatCount.format(rows.length)}</span>
+              <span className="text-mention text-text-muted">{rows.length === 1 ? 'client' : 'clients'}</span>
+            </div>
+          </div>
+
+          <ul className="mt-3 space-y-1" aria-label="Statuts des clients">
+            {groups.map((group) => (
+              <li key={group.key}>
+                <button
+                  type="button"
+                  aria-pressed={selected === group.key}
+                  onClick={() => selectStatus(group.key)}
+                  className={`flex w-full items-center gap-2 rounded-control border px-2 py-1.5 text-left text-small ${FOCUS} ${TRANSITION} ${
+                    selected === group.key ? 'border-primary-200 bg-primary-50 font-semibold' : 'border-transparent hover:bg-surface-muted'
+                  }`}
+                >
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: group.color }} aria-hidden="true" />
+                  <span className="flex-1 text-text">{group.label}</span>
+                  <span className="font-mono text-text">{formatCount.format(group.count)}</span>
+                  <span className="min-w-14 text-right text-mention text-text-muted">{group.share}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <div className="min-w-0 overflow-hidden rounded-card border border-border">
+          <h5 className="flex items-center gap-2 border-b border-border px-3 py-2 text-small font-medium text-text" aria-live="polite">
+            <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: selectedGroup.color }} aria-hidden="true" />
+            {selectedGroup.label} · {formatCount.format(selectedGroup.count)}
+          </h5>
+          <table className="w-full table-fixed text-small">
+            <caption className="sr-only">Nombre de clients par propriétaire pour le statut sélectionné</caption>
+            <thead>
+              <tr className="bg-surface-muted text-left text-overline uppercase text-text-muted">
+                <th scope="col" className="h-row-head px-3 font-semibold">Propriétaire</th>
+                <th scope="col" className="h-row-head pl-5 pr-3 font-semibold">Nombre de clients</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visibleOwners.map(({ name, count }) => (
+                <tr key={name} className={`h-row border-t border-border ${owner === name ? 'bg-primary-50/60' : ''}`}>
+                  <td className="px-3 py-2">
+                    <button
+                      type="button"
+                      aria-label={`Afficher les clients ${selectedGroup.label.toLowerCase()} de ${name}`}
+                      onClick={() => onStatusOwner(name, selectedGroup.key)}
+                      className={`flex max-w-full items-center gap-1.5 rounded-control text-left font-medium text-text hover:text-primary ${FOCUS}`}
+                    >
+                      <OwnerChip owner={name} color={ownerColor.get(name)} />
+                      <ChevronRight size={14} className="shrink-0" aria-hidden="true" />
+                    </button>
+                  </td>
+                  <td className="py-2 pl-5 pr-3 text-left font-mono text-text">{formatCount.format(count)}</td>
+                </tr>
+              ))}
+              {visibleOwners.length === 0 && (
+                <tr><td colSpan={2} className="px-3 py-6 text-center text-text-muted">Aucun client pour ce statut.</td></tr>
+              )}
+            </tbody>
+          </table>
+          {pages > 1 && (
+            <div className="flex items-center justify-between gap-2 border-t border-border bg-surface-muted/40 px-3 py-2">
+              <span className="text-mention text-text-muted" aria-live="polite">
+                {formatCount.format(offset + 1)}–{formatCount.format(offset + visibleOwners.length)} sur {formatCount.format(totalOwners)} propriétaires
+              </span>
+              <div className="flex items-center gap-1">
+                <button type="button" aria-label="Page précédente des propriétaires" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)} className={paginationClass}>
+                  <ChevronLeft size={14} aria-hidden="true" />
+                </button>
+                <button type="button" aria-label="Page suivante des propriétaires" disabled={currentPage >= pages} onClick={() => setPage(currentPage + 1)} className={paginationClass}>
+                  <ChevronRight size={14} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </Block>
+  );
+}
+
 /** Propriétaire du client : Tunav (direct) ou revendeur, avec la couleur de la vue BI */
-function OwnerChip({ owner, direct, color }: { owner: string; direct: boolean; color?: string }) {
+function OwnerChip({ owner, color }: { owner: string; color?: string }) {
+  const direct = owner.startsWith('Tunav');
   const Icon = direct ? Building2 : Store;
   return (
     <span
-      className={`inline-flex max-w-[150px] shrink-0 items-center gap-1.5 rounded-pill border px-2 py-0.5 text-mention ${
+      className={`inline-flex items-center gap-1.5 rounded-pill border px-2 py-0.5 text-mention ${
         direct ? 'border-primary-200 bg-primary-50 text-primary' : 'border-border bg-surface-muted text-text'
       }`}
       title={direct ? 'Client direct Tunav' : `Client du revendeur ${owner}`}
     >
-      <Icon size={12} aria-hidden="true" style={!direct && color ? { color } : undefined} />
-      <span className="truncate">{direct ? 'Tunav · direct' : owner}</span>
+      <Icon size={12} className="shrink-0" aria-hidden="true" style={!direct && color ? { color } : undefined} />
+      <span className="min-w-0 break-words">{direct ? 'Tunav · direct' : owner}</span>
     </span>
   );
 }
@@ -274,24 +306,19 @@ function OwnerChip({ owner, direct, color }: { owner: string; direct: boolean; c
 function Block({
   title,
   hint,
-  right,
   wide,
   children
 }: {
   title: string;
   hint: string;
-  right?: React.ReactNode;
   wide?: boolean;
   children: React.ReactNode;
 }) {
   return (
-    <div className={`rounded-card border border-border p-3 ${wide ? 'lg:col-span-2' : ''}`}>
-      <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <h4 className="text-small font-medium text-text">{title}</h4>
-          <p className="text-mention text-text-muted">{hint}</p>
-        </div>
-        {right}
+    <div className={`min-w-0 rounded-card border border-border p-3 ${wide ? 'lg:col-span-2' : ''}`}>
+      <div className="mb-2">
+        <h4 className="text-small font-medium text-text">{title}</h4>
+        <p className="text-mention text-text-muted">{hint}</p>
       </div>
       {children}
     </div>
