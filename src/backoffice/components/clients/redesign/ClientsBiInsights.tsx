@@ -3,6 +3,7 @@ import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer,
 import { Building2, ChevronLeft, ChevronRight, Store } from 'lucide-react';
 import { FOCUS, TRANSITION } from '../../ui/focus';
 import type { ClientInfo } from '../../../utils/clientsKpis';
+import { clientGroup } from './clientScopes';
 import { ACTIVITY_LABEL, activityBucket, clientState, monthLabel, type ActivityBucket, type ClientState } from './cells';
 
 type Props = {
@@ -11,7 +12,9 @@ type Props = {
   asOf: Date;
   onActivity: (a: ActivityBucket) => void;
   onMonth: (ym: string) => void;
+  onEquipmentClient?: (clientId: number) => void;
   owner: string;
+  byReseller: boolean;
   onStatusOwner: (owner: string, status: ClientState) => void;
   /** Couleur de chaque propriétaire (même repère que la vue BI) */
   ownerColor: Map<string, string>;
@@ -40,71 +43,18 @@ const ym = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(
  * Compléments BI : chaque bloc répond à une question d’action
  * et permet de filtrer la liste.
  */
-export function ClientsBiInsights({ rows, asOf, onActivity, onMonth, owner, onStatusOwner, ownerColor }: Props) {
-  /* 1. Échéances des 6 prochains mois (clients encore actifs) */
-  const months = useMemo(() => {
-    const list = Array.from({ length: MONTHS }, (_, k) => {
-      const d = new Date(asOf.getFullYear(), asOf.getMonth() + k, 1);
-      return { key: ym(d), label: d.toLocaleDateString('fr-FR', { month: 'short' }).replace('.', ''), clients: 0, equipments: 0 };
-    });
-    const idx = new Map(list.map((m, k) => [m.key, k]));
-    for (const i of rows) {
-      if (!i.active || !i.client.expiry) continue;
-      const k = idx.get(i.client.expiry.slice(0, 7));
-      if (k == null) continue;
-      list[k].clients += 1;
-      list[k].equipments += i.client.type === 'Revendeur' ? 0 : i.assigned;
-    }
-    return list;
-  }, [rows, asOf]);
-  const totalRenew = months.reduce((t, m) => t + m.clients, 0);
-  const renewEq = months.reduce((t, m) => t + m.equipments, 0);
-
-  /* 2. Activité des utilisateurs */
+export function ClientsBiInsights({ rows, asOf, onActivity, onMonth, onEquipmentClient, owner, byReseller, onStatusOwner, ownerColor }: Props) {
   const activity = useMemo(() => {
     const n: Record<ActivityBucket, number> = { j7: 0, j8_30: 0, plus30: 0, jamais: 0 };
     rows.forEach((i) => (n[activityBucket(i, asOf)] += 1));
     return n;
   }, [rows, asOf]);
-
   const pct = (a: number) => (rows.length ? Math.round((a * 100) / rows.length) : 0);
 
   return (
     <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
-      {/* 1. Renouvellements */}
-      <Block
-        title={`Échéances des ${MONTHS} prochains mois`}
-        hint={`${totalRenew} client(s) à renouveler · ${renewEq.toLocaleString('fr-FR')} équipement(s) concernés · cliquez sur un mois`}
-      >
-        <div className="h-48">
-          <ResponsiveContainer>
-            <BarChart data={months} margin={{ top: 16, right: 8, bottom: 0, left: -16 }}>
-              <CartesianGrid vertical={false} stroke="#F2F6FF" />
-              <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#6E6E6E' }} tickLine={false} axisLine={false} />
-              <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#6E6E6E' }} tickLine={false} axisLine={false} />
-              <Tooltip
-                cursor={{ fill: '#F2F6FF' }}
-                labelFormatter={(_, p) => (p?.[0] ? monthLabel(String(p[0].payload.key)) : '')}
-                formatter={(v: number, n: string) => [v, n === 'clients' ? 'Clients à renouveler' : n]}
-              />
-              <Bar
-                dataKey="clients"
-                radius={[4, 4, 0, 0]}
-                className="cursor-pointer"
-                label={{ position: 'top', fontSize: 11, fill: '#3F3F3F' }}
-                onClick={(d: { key?: string }) => d.key && onMonth(d.key)}
-              >
-                {months.map((m, k) => (
-                  <Cell key={m.key} fill={k === 0 ? '#B45309' : '#0848FE'} />
-                ))}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-        <p className="mt-1 text-mention text-text-muted">Mois en cours en orange : renouvellements urgents.</p>
-      </Block>
+      {!byReseller && <ClientRenewals rows={rows} asOf={asOf} onMonth={onMonth} />}
 
-      {/* 2. Activité */}
       <Block title="Activité des utilisateurs" hint="Dernière connexion à la plateforme · cliquez pour filtrer">
         <div className="mb-3 flex h-3 w-full overflow-hidden rounded-pill bg-surface-muted" aria-hidden="true">
           {ACTIVITY_ORDER.map((k) => (
@@ -129,12 +79,114 @@ export function ClientsBiInsights({ rows, asOf, onActivity, onMonth, owner, onSt
         </ul>
       </Block>
 
-      <ClientStatusBreakdown rows={rows} asOf={asOf} owner={owner} onStatusOwner={onStatusOwner} ownerColor={ownerColor} />
+      <ClientStatusBreakdown
+        rows={rows}
+        asOf={asOf}
+        owner={owner}
+        byReseller={byReseller}
+        onStatusOwner={onStatusOwner}
+        ownerColor={ownerColor}
+        showNetworks={byReseller || Boolean(onEquipmentClient)}
+      />
+      {onEquipmentClient && <ClientEquipmentChart rows={rows} onClient={onEquipmentClient} />}
     </div>
   );
 }
 
-function ClientStatusBreakdown({ rows, asOf, owner, onStatusOwner, ownerColor }: Pick<Props, 'rows' | 'asOf' | 'owner' | 'onStatusOwner' | 'ownerColor'>) {
+function ClientRenewals({ rows, asOf, onMonth }: Pick<Props, 'rows' | 'asOf' | 'onMonth'>) {
+  const months = useMemo(() => {
+    const list = Array.from({ length: MONTHS }, (_, k) => {
+      const d = new Date(asOf.getFullYear(), asOf.getMonth() + k, 1);
+      return { key: ym(d), label: d.toLocaleDateString('fr-FR', { month: 'short' }).replace('.', ''), clients: 0, equipments: 0 };
+    });
+    const idx = new Map(list.map((m, k) => [m.key, k]));
+    for (const i of rows) {
+      if (!i.active || !i.client.expiry) continue;
+      const k = idx.get(i.client.expiry.slice(0, 7));
+      if (k == null) continue;
+      list[k].clients += 1;
+      list[k].equipments += i.client.type === 'Revendeur' ? 0 : i.assigned;
+    }
+    return list;
+  }, [rows, asOf]);
+  const totalRenew = months.reduce((t, m) => t + m.clients, 0);
+  const renewEq = months.reduce((t, m) => t + m.equipments, 0);
+
+  return (
+    <Block
+      title={`Échéances des ${MONTHS} prochains mois`}
+      hint={`${totalRenew} client(s) à renouveler · ${renewEq.toLocaleString('fr-FR')} équipement(s) concernés · cliquez sur un mois`}
+    >
+      <div className="h-48">
+        <ResponsiveContainer>
+          <BarChart data={months} margin={{ top: 16, right: 8, bottom: 0, left: -16 }}>
+            <CartesianGrid vertical={false} stroke="#F2F6FF" />
+            <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#6E6E6E' }} tickLine={false} axisLine={false} />
+            <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#6E6E6E' }} tickLine={false} axisLine={false} />
+            <Tooltip
+              cursor={{ fill: '#F2F6FF' }}
+              labelFormatter={(_, p) => (p?.[0] ? monthLabel(String(p[0].payload.key)) : '')}
+              formatter={(v: number, n: string) => [v, n === 'clients' ? 'Clients à renouveler' : n]}
+            />
+            <Bar
+              dataKey="clients"
+              radius={[4, 4, 0, 0]}
+              className="cursor-pointer"
+              label={{ position: 'top', fontSize: 11, fill: '#3F3F3F' }}
+              onClick={(d: { key?: string }) => d.key && onMonth(d.key)}
+            >
+              {months.map((m, k) => (
+                <Cell key={m.key} fill={k === 0 ? '#B45309' : '#0848FE'} />
+              ))}
+            </Bar>
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+      <p className="mt-1 text-mention text-text-muted">Mois en cours en orange : renouvellements urgents.</p>
+    </Block>
+  );
+}
+
+function ClientEquipmentChart({ rows, onClient }: { rows: ClientInfo[]; onClient: (clientId: number) => void }) {
+  const ranked = useMemo(
+    () => [...rows].sort((a, b) => b.assigned - a.assigned || a.client.name.localeCompare(b.client.name, 'fr')),
+    [rows]
+  );
+  const maxAssigned = Math.max(1, ranked[0]?.assigned ?? 0);
+
+  return (
+    <Block title="Équipements par client" hint="Parc des clients directs Tunav · cliquez sur un client pour ouvrir sa fiche">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-mention text-text-muted">
+        <span className="flex flex-wrap gap-x-3 gap-y-1">
+          <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-primary" aria-hidden="true" />Connectés</span>
+          <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-neutral-400" aria-hidden="true" />Hors ligne</span>
+        </span>
+        <span className="pr-2">Connectés / affectés</span>
+      </div>
+      <ul aria-label="Parc par client, classé par nombre d’équipements affectés" className="max-h-64 space-y-1 overflow-y-auto p-1">
+        {ranked.map(({ client, connected, assigned }) => (
+          <li key={client.id}>
+            <button
+              type="button"
+              onClick={() => onClient(client.id)}
+              aria-label={`${client.name} · ${formatCount.format(connected)} connectés sur ${formatCount.format(assigned)} affectés. Ouvrir la fiche`}
+              className={`grid w-full grid-cols-[minmax(0,1fr)_minmax(48px,1fr)_auto] items-center gap-2 rounded-control px-2 py-2 text-left text-small hover:bg-primary-50 ${FOCUS} ${TRANSITION}`}
+            >
+              <span className="min-w-0 break-words text-text">{client.name}</span>
+              <span className="flex h-2.5 overflow-hidden rounded-pill bg-surface-muted" aria-hidden="true">
+                <span className="bg-primary" style={{ width: `${(connected / maxAssigned) * 100}%` }} />
+                <span className="bg-neutral-400" style={{ width: `${((assigned - connected) / maxAssigned) * 100}%` }} />
+              </span>
+              <span className="min-w-[5ch] whitespace-nowrap text-right font-mono text-text">{formatCount.format(connected)} / {formatCount.format(assigned)}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Block>
+  );
+}
+
+function ClientStatusBreakdown({ rows, asOf, owner, byReseller, onStatusOwner, ownerColor, showNetworks }: Pick<Props, 'rows' | 'asOf' | 'owner' | 'byReseller' | 'onStatusOwner' | 'ownerColor'> & { showNetworks: boolean }) {
   const [selected, setSelected] = useState<ClientState>('blocked');
   const [page, setPage] = useState(1);
   useEffect(() => setPage(1), [rows, asOf]);
@@ -147,7 +199,8 @@ function ClientStatusBreakdown({ rows, asOf, owner, onStatusOwner, ownerColor }:
     };
     for (const row of rows) {
       const counts = byStatus[clientState(row, asOf)];
-      counts.set(row.owner, (counts.get(row.owner) ?? 0) + 1);
+      const group = clientGroup(row, byReseller);
+      counts.set(group, (counts.get(group) ?? 0) + 1);
     }
 
     return CLIENT_STATUSES.map((status) => {
@@ -156,7 +209,7 @@ function ClientStatusBreakdown({ rows, asOf, owner, onStatusOwner, ownerColor }:
       const count = owners.reduce((sum, group) => sum + group.count, 0);
       return { ...status, owners, count, share: formatShare.format(rows.length ? count / rows.length : 0) };
     });
-  }, [rows, asOf]);
+  }, [rows, asOf, byReseller]);
   const selectedGroup = groups.find((group) => group.key === selected) ?? groups[0];
   const segments = groups.filter((group) => group.count > 0);
   const totalOwners = selectedGroup.owners.length;
@@ -165,6 +218,8 @@ function ClientStatusBreakdown({ rows, asOf, owner, onStatusOwner, ownerColor }:
   const offset = (currentPage - 1) * STATUS_PAGE_SIZE;
   const visibleOwners = selectedGroup.owners.slice(offset, offset + STATUS_PAGE_SIZE);
   const paginationClass = `grid h-7 w-7 place-items-center rounded-control border border-border bg-surface text-text disabled:opacity-40 ${FOCUS} ${TRANSITION} enabled:hover:border-accent`;
+  const groupLabel = showNetworks ? 'réseau' : 'revendeur';
+  const groupPlural = showNetworks ? 'réseaux' : 'revendeurs';
 
   function selectStatus(status: ClientState) {
     setSelected(status);
@@ -172,8 +227,8 @@ function ClientStatusBreakdown({ rows, asOf, owner, onStatusOwner, ownerColor }:
   }
 
   return (
-    <Block wide title="Répartition des clients par statut" hint="Choisissez un statut, puis cliquez sur un propriétaire pour filtrer la liste des clients.">
-      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(240px,1fr)_minmax(0,2fr)]">
+    <Block wide={!showNetworks} title="Répartition des clients par statut" hint={`Sélectionnez un statut puis un ${groupLabel} pour afficher ses clients.`}>
+      <div className={`grid grid-cols-1 items-start gap-4 ${showNetworks ? 'xl:grid-cols-[minmax(172px,1fr)_minmax(0,1.35fr)]' : 'lg:grid-cols-[minmax(240px,1fr)_minmax(0,2fr)]'}`}>
         <div className="min-w-0">
           <div className="relative mx-auto h-40 w-40">
             {segments.length ? (
@@ -236,10 +291,10 @@ function ClientStatusBreakdown({ rows, asOf, owner, onStatusOwner, ownerColor }:
             {selectedGroup.label} · {formatCount.format(selectedGroup.count)}
           </h5>
           <table className="w-full table-fixed text-small">
-            <caption className="sr-only">Nombre de clients par propriétaire pour le statut sélectionné</caption>
+            <caption className="sr-only">Nombre de clients par {groupLabel} pour le statut sélectionné</caption>
             <thead>
               <tr className="bg-surface-muted text-left text-overline uppercase text-text-muted">
-                <th scope="col" className="h-row-head px-3 font-semibold">Propriétaire</th>
+                <th scope="col" className="h-row-head px-3 font-semibold">{showNetworks ? 'Réseau' : 'Revendeur'}</th>
                 <th scope="col" className="h-row-head pl-5 pr-3 font-semibold">Nombre de clients</th>
               </tr>
             </thead>
@@ -268,13 +323,13 @@ function ClientStatusBreakdown({ rows, asOf, owner, onStatusOwner, ownerColor }:
           {pages > 1 && (
             <div className="flex items-center justify-between gap-2 border-t border-border bg-surface-muted/40 px-3 py-2">
               <span className="text-mention text-text-muted" aria-live="polite">
-                {formatCount.format(offset + 1)}–{formatCount.format(offset + visibleOwners.length)} sur {formatCount.format(totalOwners)} propriétaires
+                {formatCount.format(offset + 1)}–{formatCount.format(offset + visibleOwners.length)} sur {formatCount.format(totalOwners)} {groupPlural}
               </span>
               <div className="flex items-center gap-1">
-                <button type="button" aria-label="Page précédente des propriétaires" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)} className={paginationClass}>
+                <button type="button" aria-label={`Page précédente des ${groupPlural}`} disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)} className={paginationClass}>
                   <ChevronLeft size={14} aria-hidden="true" />
                 </button>
-                <button type="button" aria-label="Page suivante des propriétaires" disabled={currentPage >= pages} onClick={() => setPage(currentPage + 1)} className={paginationClass}>
+                <button type="button" aria-label={`Page suivante des ${groupPlural}`} disabled={currentPage >= pages} onClick={() => setPage(currentPage + 1)} className={paginationClass}>
                   <ChevronRight size={14} aria-hidden="true" />
                 </button>
               </div>

@@ -459,10 +459,10 @@ export function ClientsPage() {
   const [configDupPos, setConfigDupPos] = useState(false);
   const [configDupSerial, setConfigDupSerial] = useState('');
   // --- Handlers ---
-  const openAddEditModal = (client: any = null) => {
+  const openAddEditModal = (client: any = null, initialType: FleetClient['type'] = 'Simple') => {
     setSelectedClient(client);
     setCurrentStep(1);
-    setClientType(isResellerUser ? 'Simple' : client?.type === 'Revendeur' ? 'Revendeur' : 'Simple');
+    setClientType(isResellerUser ? 'Simple' : client?.type ?? initialType);
     // FleetIQ 13 : formulaire contrôlé, pré-rempli depuis FleetStore (fiche + client)
     const vehicleUnlimited = client ? client.vehicleLimit == null || client.vehicleLimit < 0 : false;
     const accountUnlimited = client ? client.accountLimit == null || client.accountLimit < 0 : false;
@@ -1362,10 +1362,12 @@ export function ClientsPage() {
           profiles={clientProfiles}
           asOf={asOf}
           connHours={disconnectThresholdHours}
+          isNetwork={isNetwork}
+          resellerName={currentUserName}
           expiryWindow={30}
           canAddEdit={permissions?.clients.canAddEdit ?? false}
           canPay={canManagePayment}
-          onAdd={() => openAddEditModal()}
+          onAdd={(type) => openAddEditModal(null, type)}
           onEdit={(client) => {
             const profile = clientProfiles[client.id];
             openAddEditModal({
@@ -1403,7 +1405,7 @@ export function ClientsPage() {
       <Modal
         isOpen={isAddEditModalOpen}
         onClose={closeClientForm}
-        title={selectedClient ? 'Modifier le client' : 'Ajouter un client'}
+        title={selectedClient ? 'Modifier le client' : clientType === 'Revendeur' ? 'Ajouter un revendeur' : 'Ajouter un client'}
         size="lg"
         headerContent={
           <div>

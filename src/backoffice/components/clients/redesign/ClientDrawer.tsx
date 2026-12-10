@@ -136,7 +136,7 @@ export function ClientDrawer({
                 <StatusCell info={info} asOf={asOf} />
                 <span>{isReseller ? 'Revendeur' : 'Client final'}</span>
                 <span aria-hidden="true">·</span>
-                <span>Propriétaire : {info.owner}</span>
+                <span>{info.owner === 'Tunav (direct)' ? (isReseller ? 'Rattaché à Tunav' : info.owner) : `Revendeur : ${info.owner}`}</span>
                 {hasPacks(info) && info.packs.map((p) => <PackBadge key={p.packId} name={p.name} />)}
               </div>
             </div>

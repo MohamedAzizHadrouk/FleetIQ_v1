@@ -4,9 +4,12 @@ import {
   ArrowUp,
   ArrowUpDown,
   BadgeCheck,
+  Building2,
   CalendarClock,
+  Check,
   ChevronLeft,
   ChevronRight,
+  CornerDownRight,
   MoonStar,
   Eye,
   FileSpreadsheet,
@@ -17,8 +20,8 @@ import {
   RotateCcw,
   Search,
   SlidersHorizontal,
+  Store,
   Users,
-  WifiOff,
   Wallet
 } from 'lucide-react';
 import { Button } from '../../ui/Button';
@@ -48,13 +51,15 @@ import {
   type ActivityBucket
 } from './cells';
 import { ClientsBiPanel, type NetworkMetric } from './ClientsBiPanel';
+import { clientGroup, inClientScope, type ClientScope } from './clientScopes';
 
 /* ------------------------------------------------------------------ */
 /* Types                                                              */
 /* ------------------------------------------------------------------ */
 
-export type QuickFilter = 'all' | 'active' | 'inactive' | 'blocked' | 'expiring' | 'offline';
+export type QuickFilter = 'all' | 'active' | 'inactive' | 'blocked' | 'expiring' | 'accounts' | 'endClients';
 type SortKey = 'name' | 'expiry' | 'parc';
+type ClientKind = 'reseller' | 'linked' | 'client';
 type LoadState = 'loading' | 'ready' | 'error';
 
 type Props = {
@@ -63,11 +68,13 @@ type Props = {
   profiles: Record<number, ClientProfile>;
   asOf: Date;
   connHours: number;
+  isNetwork: boolean;
+  resellerName: string;
   /** Horizon de l’échéance (jours) */
   expiryWindow: number;
   canAddEdit: boolean;
   canPay: boolean;
-  onAdd: () => void;
+  onAdd: (type?: FleetClient['type']) => void;
   onEdit: (c: FleetClient) => void;
   onPayment: (c: FleetClient) => void;
   onManageEquipments: (c: FleetClient) => void;
@@ -85,8 +92,20 @@ const PAGE_SIZES = [10, 25, 50] as const;
 /* ---- Filtres avancés ---- */
 type ExpiryFilter = 'j15' | 'fenetre' | 'j60' | 'expire' | 'plus60';
 type ActivityFilter = ActivityBucket;
-type EquipFilter = 'affectes' | 'connectes' | 'tous' | 'horsligne' | 'jamais' | 'aucun';
+const EQUIP_OPTIONS = [
+  ['', 'Tous'],
+  ['tous', 'Tous connectés'],
+  ['horsligne', 'Au moins 1 non connecté'],
+  ['noninstalle', 'Au moins 1 non installé'],
+  ['aucun', 'Aucun équipement']
+] as const;
+const BI_EQUIP_LABEL = {
+  affectes: 'Clients équipés (BI)',
+  connectes: 'Au moins 1 connecté (BI)'
+};
+type EquipFilter = Exclude<(typeof EQUIP_OPTIONS)[number][0], ''> | keyof typeof BI_EQUIP_LABEL;
 type BiListFilters = {
+  type?: FleetClient['type'];
   status?: ClientState;
   expiry?: ExpiryFilter;
   month?: string;
@@ -101,15 +120,6 @@ const expiryLabels = (windowDays: number): Record<ExpiryFilter, string> => ({
   j60: 'Dans 60 jours ou moins',
   plus60: 'Dans plus de 60 jours'
 });
-const EQUIP_LABEL: Record<EquipFilter, string> = {
-  affectes: 'Au moins un équipement affecté',
-  connectes: 'Au moins un équipement connecté',
-  tous: 'Tous connectés',
-  horsligne: 'Au moins un hors ligne',
-  jamais: 'Au moins un jamais connecté',
-  aucun: 'Sans équipement'
-};
-
 function matchExpiry(i: ClientInfo, f: ExpiryFilter, windowDays: number) {
   const d = i.daysToExpiry;
   if (d == null) return false;
@@ -127,8 +137,8 @@ function matchEquip(i: ClientInfo, f: EquipFilter) {
   if (f === 'connectes') return i.client.type !== 'Revendeur' && i.connected > 0;
   if (f === 'aucun') return i.assigned === 0;
   if (f === 'tous') return i.assigned > 0 && i.connected === i.assigned;
-  if (f === 'jamais') return i.neverConnected > 0;
-  return i.assigned > 0 && i.connected < i.assigned;
+  if (f === 'noninstalle') return i.installed < i.assigned;
+  return isOffline(i);
 }
 
 /* ------------------------------------------------------------------ */
@@ -147,6 +157,8 @@ export function ClientsRedesign({
   profiles,
   asOf,
   connHours,
+  isNetwork,
+  resellerName,
   expiryWindow,
   canAddEdit,
   canPay,
@@ -174,10 +186,9 @@ export function ClientsRedesign({
 
   /* ---- filtres ---- */
   const [query, setQuery] = useState('');
+  const [scope, setScope] = useState<ClientScope>(isNetwork ? 'all' : 'resellers');
   const [owner, setOwner] = useState('');
   const [type, setType] = useState<'' | 'Simple' | 'Revendeur'>('');
-  /** Filtre en cascade : visible quand Type = Revendeurs → réseau d’un revendeur (lui + ses clients) */
-  const [reseller, setReseller] = useState('');
   /** Filtres avancés */
   const [pack, setPack] = useState('');
   const [expiryF, setExpiryF] = useState<'' | ExpiryFilter>('');
@@ -231,47 +242,42 @@ export function ClientsRedesign({
     () => (forcedState === 'vide' ? [] : clients).map((c) => infos.get(c.id)).filter((i): i is ClientInfo => !!i && i.exists),
     [forcedState, clients, infos]
   );
+  const activeScope = isNetwork ? scope : 'resellers';
+  const byReseller = activeScope === 'resellers';
+  const scopeRows = useMemo(() => rows.filter((i) => inClientScope(i, activeScope)), [rows, activeScope]);
+  const scopeTotals = useMemo(() => {
+    return {
+      all: rows.length,
+      tunav: rows.filter((i) => inClientScope(i, 'tunav')).length,
+      resellers: rows.filter((i) => inClientScope(i, 'resellers')).length
+    };
+  }, [rows]);
 
   const ownerOptions = useMemo(() => {
-    const set = Array.from(new Set(rows.map((i) => i.owner)));
-    return set.sort((a, b) => (a.startsWith('Tunav') ? -1 : b.startsWith('Tunav') ? 1 : a.localeCompare(b)));
-  }, [rows]);
-
-  const resellerOptions = useMemo(
-    () =>
-      rows
-        .filter((i) => i.client.type === 'Revendeur')
-        .map((i) => i.client.name)
-        .sort((a, b) => a.localeCompare(b)),
-    [rows]
-  );
+    return [...new Set(scopeRows.map((i) => clientGroup(i, byReseller)))].sort((a, b) => a.localeCompare(b, 'fr'));
+  }, [scopeRows, byReseller]);
+  const effectiveOwner = ownerOptions.includes(owner) ? owner : '';
   const packOptions = useMemo(() => {
     const m = new Map<number, string>();
-    rows.filter(hasPacks).forEach((i) => i.packs.forEach((p) => m.set(p.packId, p.name)));
+    scopeRows.filter(hasPacks).forEach((i) => i.packs.forEach((p) => m.set(p.packId, p.name)));
     return Array.from(m.entries()).sort((a, b) => a[1].localeCompare(b[1]));
-  }, [rows]);
+  }, [scopeRows]);
 
   /** Base : recherche + type / propriétaire / revendeur + Pack + Dernière connexion.
    *  Statut, Échéance et Équipements sont appliqués ensuite (ce sont aussi les indicateurs). */
   const base = useMemo(() => {
     const q = norm(query.trim());
-    return rows.filter((i) => {
+    return scopeRows.filter((i) => {
       const c = i.client;
-      if (type === 'Revendeur' && reseller) {
-        // Réseau d’un revendeur : le compte revendeur + tous ses clients
-        if (!(c.name === reseller && c.type === 'Revendeur') && c.reseller !== reseller) return false;
-      } else {
-        if (type && c.type !== type) return false;
-        if (owner && i.owner !== owner) return false;
-      }
-      if (pack && !(hasPacks(i) && i.packs.some((p) => String(p.packId) === pack))) return false;
+      if (effectiveOwner && clientGroup(i, byReseller) !== effectiveOwner) return false;
       if (activity && !matchActivity(i, activity, asOf)) return false;
       if (!q) return true;
       return [c.name, c.email, c.tel, i.owner, c.city ?? ''].some((v) => norm(v ?? '').includes(q));
     });
-  }, [rows, query, owner, type, reseller, pack, activity, asOf]);
+  }, [scopeRows, query, effectiveOwner, byReseller, activity, asOf]);
+  const typeRows = useMemo(() => type ? base.filter((i) => i.client.type === type) : base, [base, type]);
 
-  /** Filtres partagés avec les indicateurs : Statut ↔ Actifs/Bloqués, Échéance ↔ Échéance ≤ 30 j, Équipements ↔ hors ligne */
+  /** Les cartes et la liste partagent les mêmes critères. */
   type Dim = 'status' | 'expiry' | 'equip';
   const passDims = (i: ClientInfo, skip?: Dim) => {
     if (skip !== 'status' && status && clientState(i, asOf) !== status) return false;
@@ -280,6 +286,12 @@ export function ClientsRedesign({
       if (expiryMonth && (!i.active || !(i.client.expiry ?? '').startsWith(expiryMonth))) return false;
     }
     if (skip !== 'equip' && equip && !matchEquip(i, equip)) return false;
+    if (pack) {
+      if (!hasPacks(i)) return false;
+      if (pack === 'with' && !i.packs.length) return false;
+      if (pack === 'without' && i.packs.length) return false;
+      if (pack !== 'with' && pack !== 'without' && !i.packs.some((p) => String(p.packId) === pack)) return false;
+    }
     return true;
   };
 
@@ -287,17 +299,18 @@ export function ClientsRedesign({
   const counts = useMemo(
     () => ({
       all: base.length,
-      active: base.filter((i) => passDims(i, 'status') && clientState(i, asOf) === 'active').length,
-      inactive: base.filter((i) => passDims(i, 'status') && clientState(i, asOf) === 'inactive').length,
-      blocked: base.filter((i) => passDims(i, 'status') && clientState(i, asOf) === 'blocked').length,
-      expiring: base.filter((i) => passDims(i, 'expiry') && isExpiring(i, expiryWindow)).length,
-      offline: base.filter((i) => passDims(i, 'equip') && isOffline(i)).length
+      active: typeRows.filter((i) => passDims(i, 'status') && clientState(i, asOf) === 'active').length,
+      inactive: typeRows.filter((i) => passDims(i, 'status') && clientState(i, asOf) === 'inactive').length,
+      blocked: typeRows.filter((i) => passDims(i, 'status') && clientState(i, asOf) === 'blocked').length,
+      expiring: typeRows.filter((i) => passDims(i, 'expiry') && isExpiring(i, expiryWindow)).length,
+      accounts: base.filter((i) => i.client.type === 'Revendeur' && passDims(i)).length,
+      endClients: base.filter((i) => i.client.type === 'Simple' && passDims(i)).length
     }),
-    [base, status, expiryF, expiryMonth, equip, expiryWindow, asOf] // eslint-disable-line react-hooks/exhaustive-deps
+    [base, typeRows, status, expiryF, expiryMonth, equip, pack, expiryWindow, asOf] // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   const filtered = useMemo(() => {
-    const list = base.filter((i) => passDims(i));
+    const list = typeRows.filter((i) => passDims(i));
     const val = (i: ClientInfo): number | string =>
       sort.key === 'name'
         ? norm(i.client.name)
@@ -308,7 +321,7 @@ export function ClientsRedesign({
             : 2;
     // Réseau d’un revendeur : le compte revendeur reste en tête de liste
     const pinned = (i: ClientInfo) =>
-      type === 'Revendeur' && reseller && i.client.name === reseller && i.client.type === 'Revendeur' ? 0 : 1;
+      byReseller && effectiveOwner && i.client.name === effectiveOwner && i.client.type === 'Revendeur' ? 0 : 1;
     return [...list].sort((a, b) => {
       const pa = pinned(a);
       const pb = pinned(b);
@@ -317,20 +330,22 @@ export function ClientsRedesign({
       const vb = val(b);
       return (va < vb ? -1 : va > vb ? 1 : 0) * sort.dir;
     });
-  }, [base, status, expiryF, expiryMonth, equip, expiryWindow, sort, type, reseller]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [typeRows, status, expiryF, expiryMonth, equip, pack, expiryWindow, sort, byReseller, effectiveOwner, asOf]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => setPage(1), [query, owner, type, reseller, status, pack, expiryF, expiryMonth, activity, equip, pageSize]);
+  useEffect(() => setPage(1), [activeScope, query, effectiveOwner, type, status, pack, expiryF, expiryMonth, activity, equip, pageSize]);
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const cur = Math.min(page, pages);
-  const pageRows = filtered.slice((cur - 1) * pageSize, cur * pageSize);
+  const pageRows = filtered.slice((cur - 1) * pageSize, cur * pageSize).map((i) => {
+    const kind: ClientKind = i.client.type === 'Revendeur' ? 'reseller' : i.client.reseller && !hasPacks(i) ? 'linked' : 'client';
+    return { i, kind, indented: kind === 'linked' && byReseller && Boolean(effectiveOwner) };
+  });
 
   /** Au moins un filtre ou une recherche actif : affiche le nombre de résultats et le bouton Réinitialiser */
-  const anyFilter = !!(query || type || owner || reseller || status || pack || expiryF || expiryMonth || activity || equip);
+  const anyFilter = !!(query || type || effectiveOwner || status || pack || expiryF || expiryMonth || activity || equip);
   const resetAll = () => {
     setQuery('');
     setOwner('');
     setType('');
-    setReseller('');
     setPack('');
     setExpiryF('');
     setExpiryMonth('');
@@ -338,24 +353,21 @@ export function ClientsRedesign({
     setEquip('');
     setStatus('');
   };
-  /** Changer de type remet à zéro le filtre qui dépend de lui (pas de combinaison contradictoire) */
-  const changeType = (t: '' | 'Simple' | 'Revendeur') => {
-    setType(t);
-    setReseller('');
-    if (t === 'Revendeur') setOwner('');
-  };
-  /** Propriétaire choisi depuis la vue BI : sort du mode « Revendeurs » si besoin */
-  const pickOwner = (o: string) => {
-    if (type === 'Revendeur') changeType('');
-    setOwner(o);
+  const changeScope = (next: ClientScope) => {
+    if (next === activeScope) return;
+    resetAll();
+    setScope(next);
+    setFiltersOpen(false);
+    setMoreOpen(false);
   };
 
   const openBiList = (ownerName: string, filters: BiListFilters) => {
     resetAll();
-    setOwner(ownerName);
+    if (isNetwork && activeScope !== 'tunav') setOwner(ownerName);
     setPage(1);
     setFiltersOpen(true);
     setMoreOpen(Boolean(filters.expiry || filters.month || filters.activity || filters.equip));
+    if (filters.type) setType(filters.type);
     if (filters.status) setStatus(filters.status);
     if (filters.expiry) setExpiryF(filters.expiry);
     if (filters.month) setExpiryMonth(filters.month);
@@ -373,22 +385,24 @@ export function ClientsRedesign({
     switch (metric) {
       case 'assigned': return openBiList(ownerName, { equip: 'affectes' });
       case 'connected': return openBiList(ownerName, { equip: 'connectes' });
+      case 'offline': return openBiList(ownerName, { equip: 'horsligne', type: 'Simple' });
       case 'expiring': return openBiList(ownerName, { expiry: 'fenetre' });
       case 'blocked': return openBiList(ownerName, { status: 'blocked' });
       case 'clients': return openBiList(ownerName, {});
     }
   };
-  const biOwner = type === 'Revendeur' ? '' : owner;
+  const biOwner = effectiveOwner;
   const advancedCount = [pack, expiryF || expiryMonth, activity, equip].filter(Boolean).length;
 
   /** Indicateurs : sélection et clic = lecture / écriture des mêmes filtres que les menus */
   const cardSelected: Record<QuickFilter, boolean> = {
-    all: !status && !expiryF && !expiryMonth && !equip,
+    all: !type && !status && !expiryF && !expiryMonth && !equip && !pack && !activity,
     active: status === 'active',
     inactive: status === 'inactive',
     blocked: status === 'blocked',
     expiring: expiryF === 'fenetre',
-    offline: equip === 'horsligne'
+    accounts: type === 'Revendeur',
+    endClients: type === 'Simple'
   };
   const selectCard = (k: QuickFilter) => {
     if (k === 'all') {
@@ -396,13 +410,16 @@ export function ClientsRedesign({
       setExpiryF('');
       setExpiryMonth('');
       setEquip('');
+      setType('');
+      setPack('');
+      setActivity('');
     } else if (k === 'active' || k === 'inactive' || k === 'blocked') setStatus(status === k ? '' : k);
-    else if (k === 'expiring') {
+    else if (k === 'accounts' || k === 'endClients') {
+      const next = k === 'accounts' ? 'Revendeur' : 'Simple';
+      setType(type === next ? '' : next);
+    } else if (k === 'expiring') {
       setExpiryMonth('');
       setExpiryF(expiryF === 'fenetre' ? '' : 'fenetre');
-      setMoreOpen(true);
-    } else {
-      setEquip(equip === 'horsligne' ? '' : 'horsligne');
       setMoreOpen(true);
     }
   };
@@ -426,15 +443,17 @@ export function ClientsRedesign({
   }, [rows]);
   /** Clic sur « N clients » : affiche le réseau du revendeur (lui + ses clients) */
   const showNetwork = (name: string) => {
-    setType('Revendeur');
-    setOwner('');
-    setReseller(name);
+    resetAll();
+    setScope('resellers');
+    setOwner(name);
   };
 
   /** Colonne Pack / Clients : inutile quand on ne regarde que les clients d’un revendeur (pas de pack, pas de sous-clients) */
-  const showContextCol = !(owner && !owner.startsWith('Tunav') && type !== 'Revendeur');
+  const showContextCol = activeScope === 'tunav' || (isNetwork && (byReseller ? type !== 'Simple' : !effectiveOwner || effectiveOwner === 'Tunav (direct)'));
 
   const toggleSort = (key: SortKey) => setSort((s) => (s.key === key ? { key, dir: s.dir === 1 ? -1 : 1 } : { key, dir: 1 }));
+  const addType = isNetwork && byReseller ? 'Revendeur' : 'Simple';
+  const addLabel = addType === 'Revendeur' ? 'Ajouter un revendeur' : 'Ajouter un client';
 
   const headerActions = (
     <>
@@ -443,7 +462,7 @@ export function ClientsRedesign({
         role="switch"
         aria-checked={biOn}
         onClick={toggleBi}
-        title="Afficher / masquer la vue BI (répartition par propriétaire)"
+        title="Afficher / masquer la vue BI"
         className={`inline-flex h-control items-center gap-2 rounded-pill border px-2.5 text-button-sm ${FOCUS} ${TRANSITION} ${
           biOn ? 'border-primary bg-primary-50 text-primary' : 'border-border-strong bg-surface text-text'
         }`}
@@ -462,19 +481,18 @@ export function ClientsRedesign({
         <FileText size={16} aria-hidden="true" /> PDF
       </Button>
       {canAddEdit && (
-        <Button variant="primary" onClick={onAdd}>
-          <Plus size={16} aria-hidden="true" /> Ajouter un client
+        <Button variant="primary" onClick={() => onAdd(addType)}>
+          <Plus size={16} aria-hidden="true" /> {addLabel}
         </Button>
       )}
     </>
   );
 
-  const scopeLabel =
-    type === 'Revendeur'
-      ? reseller
-        ? `Réseau ${reseller} (revendeur + ses clients)`
-        : 'Revendeurs'
-      : [owner || 'Tous les propriétaires', type === 'Simple' ? 'clients finaux' : null].filter(Boolean).join(' · ');
+  const scopeLabel = byReseller
+    ? effectiveOwner || (!isNetwork ? resellerName : 'Tous les réseaux revendeurs')
+    : effectiveOwner || (activeScope === 'tunav' ? 'Clients directs Tunav' : 'Tout le portefeuille');
+  const quickOrder = byReseller && isNetwork ? RESELLER_KPIS : GENERAL_KPIS;
+  const totalLabel = activeScope === 'tunav' ? 'Clients directs' : 'Tous les clients';
 
   return (
     <div
@@ -485,6 +503,55 @@ export function ClientsRedesign({
     >
       {header(headerActions)}
       <div className="w-full min-w-0 max-w-full space-y-5 px-4 pb-24 pt-5 md:px-8">
+        {isNetwork && (
+          <section aria-labelledby="client-scope-title" className={`grid gap-4 rounded-card border border-border bg-surface p-3 shadow-card sm:p-4 ${byReseller ? 'lg:grid-cols-2' : ''}`}>
+            <div className="min-w-0">
+              <h2 id="client-scope-title" className="mb-2 text-overline uppercase text-text-muted">Vue clients</h2>
+              <div role="group" aria-labelledby="client-scope-title" className="grid grid-cols-3 gap-1 rounded-control bg-surface-muted p-1 sm:max-w-lg">
+                {CLIENT_SCOPES.map(({ id, label, icon: Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={activeScope === id}
+                    onClick={() => changeScope(id)}
+                    className={`flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-control border px-1 py-2 text-small font-medium sm:flex-row sm:gap-2 sm:px-3 ${FOCUS} ${TRANSITION} ${
+                      activeScope === id ? 'border-primary-200 bg-surface text-primary shadow-card' : 'border-transparent text-text-muted hover:bg-surface'
+                    }`}
+                  >
+                    <Icon size={15} className="hidden shrink-0 sm:block" aria-hidden="true" />
+                    <span>{label}</span>
+                    {load === 'ready' && <span className="font-mono text-mention">{scopeTotals[id].toLocaleString('fr-FR')}</span>}
+                  </button>
+                ))}
+              </div>
+              <p className="mt-2 text-small text-text-muted">{SCOPE_DESCRIPTION[activeScope]}</p>
+            </div>
+            {byReseller && (
+              <div className="min-w-0 border-t border-border pt-3 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
+                <h3 id="client-reseller-title" className="mb-2 text-overline uppercase text-text-muted">Filtrer par revendeur</h3>
+                <div role="group" aria-labelledby="client-reseller-title" className="flex flex-wrap gap-2">
+                  {['', ...ownerOptions].map((name) => {
+                    const selected = effectiveOwner === name;
+                    return (
+                      <button
+                        key={name}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => setOwner(name)}
+                        className={`inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-pill border px-3 py-1.5 text-left text-small font-medium ${FOCUS} ${TRANSITION} ${
+                          selected ? 'border-primary bg-primary-50 text-primary' : 'border-border-strong text-text hover:border-accent hover:bg-surface-muted'
+                        }`}
+                      >
+                        {selected && <Check size={14} className="shrink-0" aria-hidden="true" />}
+                        <span className="[overflow-wrap:anywhere]">{name || 'Tous les revendeurs'}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </section>
+        )}
         {/* ---------------- Indicateurs = filtres rapides ---------------- */}
         <section aria-label="Indicateurs et filtres rapides">
           <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
@@ -495,11 +562,11 @@ export function ClientsRedesign({
             <p className="text-mention text-text-muted max-sm:hidden">Cliquez sur un indicateur pour filtrer la liste</p>
           </div>
           <div
-            className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-3 sm:gap-3 sm:overflow-visible sm:px-0 xl:grid-cols-6"
-            role="tablist"
+            className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-3 sm:gap-3 sm:overflow-visible sm:px-0 xl:grid-cols-5"
+            role="group"
             aria-label="Filtres rapides"
           >
-            {QUICK_ORDER.map((k) => (
+            {quickOrder.map((k) => (
               <KpiFilter
                 key={k}
                 id={k}
@@ -508,23 +575,27 @@ export function ClientsRedesign({
                 count={counts[k]}
                 onSelect={() => selectCard(k)}
                 expiryWindow={expiryWindow}
+                label={k === 'all' ? totalLabel : undefined}
               />
             ))}
           </div>
         </section>
 
         {/* ---------------- Vue BI (répartition par propriétaire) ---------------- */}
-        {biOn && load === 'ready' && rows.length > 0 && (
+        {biOn && load === 'ready' && scopeRows.length > 0 && (
           <ClientsBiPanel
-            rows={rows}
+            key={activeScope}
+            rows={scopeRows}
             owner={biOwner}
-            onOwner={pickOwner}
+            byReseller={byReseller}
+            singleNetwork={!isNetwork || activeScope === 'tunav'}
             onMetric={openNetworkMetric}
             onStatusOwner={(ownerName, selectedStatus) => openBiList(ownerName, { status: selectedStatus })}
             expiryWindow={expiryWindow}
             asOf={asOf}
             onActivity={(bucket) => openBiList(biOwner, { activity: bucket })}
             onMonth={(month) => openBiList(biOwner, { month })}
+            onEquipmentClient={activeScope === 'tunav' ? setOpenId : undefined}
           />
         )}
 
@@ -562,41 +633,22 @@ export function ClientsRedesign({
               </kbd>
             </div>
             <div id="cli-filters" className={`flex w-full flex-wrap gap-2 md:flex md:w-auto ${filtersOpen ? 'flex' : 'max-md:hidden'}`}>
-              <Select
-                id="cli-type"
-                aria-label="Type de client"
-                value={type}
-                onChange={(e) => changeType(e.target.value as typeof type)}
-                className="md:w-44"
-              >
-                <option value="">Tous les types</option>
-                <option value="Simple">Clients finaux</option>
-                <option value="Revendeur">Revendeurs</option>
-              </Select>
-              {type === 'Revendeur' ? (
-                <Select
-                  id="cli-reseller"
-                  aria-label="Revendeur"
-                  value={reseller}
-                  onChange={(e) => setReseller(e.target.value)}
-                  className={`md:w-56 ${reseller ? 'border-primary' : ''}`}
-                >
-                  <option value="">Tous les revendeurs</option>
-                  {resellerOptions.map((r) => (
-                    <option key={r} value={r}>
-                      Réseau {r}
-                    </option>
-                  ))}
+              {isNetwork && activeScope !== 'tunav' && (
+                <Select id="cli-type" aria-label="Type de client" value={type} onChange={(e) => setType(e.target.value as typeof type)} className="md:w-44">
+                  <option value="">Tous les types</option>
+                  <option value="Simple">Clients finaux</option>
+                  <option value="Revendeur">Comptes revendeurs</option>
                 </Select>
-              ) : (
+              )}
+              {activeScope === 'all' && (
                 <Select
                   id="cli-owner"
-                  aria-label="Propriétaire"
-                  value={owner}
+                  aria-label="Revendeur"
+                  value={effectiveOwner}
                   onChange={(e) => setOwner(e.target.value)}
                   className="md:w-52"
                 >
-                  <option value="">Tous les propriétaires</option>
+                  <option value="">Tunav et revendeurs</option>
                   {ownerOptions.map((o) => (
                     <option key={o} value={o}>
                       {o}
@@ -666,14 +718,14 @@ export function ClientsRedesign({
               id="cli-more"
               className={`grid grid-cols-1 gap-3 border-b border-border bg-surface-muted/40 p-3 sm:grid-cols-2 md:p-4 lg:grid-cols-4 ${filtersOpen ? '' : 'max-md:hidden'}`}
             >
-              <MoreFilter id="cli-pack" label="Pack" value={pack} onChange={setPack}>
-                <option value="">Tous les packs</option>
-                {packOptions.map(([id, name]) => (
-                  <option key={id} value={String(id)}>
-                    {name}
-                  </option>
-                ))}
-              </MoreFilter>
+              {!byReseller && (
+                <MoreFilter id="cli-pack" label="Pack" value={pack} onChange={setPack}>
+                  <option value="">Tous les packs</option>
+                  <option value="with">Avec pack</option>
+                  <option value="without">Sans pack</option>
+                  {packOptions.map(([id, name]) => <option key={id} value={String(id)}>{name}</option>)}
+                </MoreFilter>
+              )}
               <MoreFilter
                 id="cli-expiry"
                 label="Échéance"
@@ -700,12 +752,8 @@ export function ClientsRedesign({
                 ))}
               </MoreFilter>
               <MoreFilter id="cli-equip" label="Équipements" value={equip} onChange={(v) => setEquip(v as typeof equip)}>
-                <option value="">Tous</option>
-                {(Object.keys(EQUIP_LABEL) as EquipFilter[]).map((k) => (
-                  <option key={k} value={k}>
-                    {EQUIP_LABEL[k]}
-                  </option>
-                ))}
+                {EQUIP_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                {(equip === 'affectes' || equip === 'connectes') && <option value={equip} hidden>{BI_EQUIP_LABEL[equip]}</option>}
               </MoreFilter>
             </div>
           )}
@@ -722,14 +770,16 @@ export function ClientsRedesign({
               action={
                 canAddEdit
                   ? {
-                      label: 'Ajouter un client',
+                      label: addLabel,
                       icon: Plus,
-                      onClick: onAdd,
+                      onClick: () => onAdd(addType),
                       primary: true
                     }
                   : undefined
               }
             />
+          ) : scopeRows.length === 0 ? (
+            <EmptyState title="Aucun client dans cette vue" text={SCOPE_DESCRIPTION[activeScope]} />
           ) : filtered.length === 0 ? (
             <EmptyState
               title="Aucun client ne correspond"
@@ -748,16 +798,16 @@ export function ClientsRedesign({
                   <thead>
                     <tr className="bg-surface-muted text-left">
                       <SortTh label="Client" k="name" sort={sort} onSort={toggleSort} />
-                      <th className={`${TH} max-2xl:hidden`}>Propriétaire</th>
+                      <th className={`${TH} max-2xl:hidden`}>{activeScope === 'all' ? 'Revendeur' : 'Réseau'}</th>
                       {showContextCol && (
                         <th className={`${TH} ${type === 'Revendeur' ? '' : 'max-xl:hidden'}`}>
-                          {type === 'Revendeur' ? (
+                          {byReseller || type === 'Revendeur' ? (
                             <>
                               <span className="max-xl:hidden">Nb de clients</span>
                               <span className="xl:hidden">Clients</span>
                             </>
-                          ) : type === 'Simple' ? (
-                            'Pack'
+                          ) : activeScope === 'tunav' || type === 'Simple' ? (
+                            'Packs'
                           ) : (
                             'Pack / Clients'
                           )}
@@ -783,18 +833,19 @@ export function ClientsRedesign({
                     </tr>
                   </thead>
                   <tbody>
-                    {pageRows.map((i) => (
+                    {pageRows.map(({ i, kind, indented }) => (
                       <tr
                         key={i.client.id}
                         onClick={() => setOpenId(i.client.id)}
-                        className={`h-row cursor-pointer border-b border-border last:border-0 ${TRANSITION} hover:bg-primary-50/60 ${
-                          openId === i.client.id ? 'bg-primary-50' : ''
+                        className={`h-row cursor-pointer border-b border-border last:border-0 ${TRANSITION} hover:bg-primary-50 ${
+                          openId === i.client.id ? 'bg-primary-100/60' : kind === 'reseller' ? 'bg-primary-50/60' : ''
                         }`}
                       >
-                        <td className="px-2 py-2 xl:px-3">
-                          <div className="flex items-center gap-2.5">
+                        <td className={`relative px-2 py-2 xl:px-3 ${kind === 'reseller' ? 'before:absolute before:inset-y-0 before:left-0 before:w-1 before:bg-primary' : ''}`}>
+                          <div className={`relative flex items-center gap-2.5 ${indented ? 'ml-4' : ''}`}>
+                            {indented && <CornerDownRight size={13} className="absolute -left-4 top-1 text-text-muted" aria-hidden="true" />}
                             <span
-                              className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-primary-50 text-mention font-semibold text-primary max-xl:hidden"
+                              className={`grid h-8 w-8 shrink-0 place-items-center rounded-full text-mention font-semibold text-primary max-xl:hidden ${kind === 'reseller' ? 'bg-primary-100' : 'bg-primary-50'}`}
                               aria-hidden="true"
                             >
                               {initials(i.client.name)}
@@ -810,25 +861,21 @@ export function ClientsRedesign({
                               >
                                 {i.client.name}
                               </button>
-                              <span
-                                className="block max-w-[120px] truncate text-mention xl:max-w-[160px] 2xl:max-w-[240px] text-text-muted"
-                                title={i.client.email}
-                              >
-                                {i.client.type === 'Revendeur' ? 'Revendeur' : 'Client final'}
-                                <span className="2xl:hidden"> · {i.owner}</span>
-                                <span className="xl:hidden">
-                                  {i.client.type === 'Revendeur'
-                                    ? ` · ${(subCount.get(i.client.name) ?? 0).toLocaleString('fr-FR')} clients`
-                                    : hasPacks(i) && i.packs.length
-                                      ? ` · ${i.packs.map((p) => packShort(p.name)).join(' + ')}`
-                                      : ''}
-                                </span>
-                                {i.client.email ? <span className="max-2xl:hidden"> · {i.client.email}</span> : null}
-                              </span>
+                              <div className="mt-0.5 flex max-w-[120px] flex-wrap items-center gap-x-1.5 gap-y-0.5 text-mention text-text-muted xl:max-w-[160px] 2xl:max-w-[240px]">
+                                <ClientRelationship kind={kind} network={i.client.reseller} />
+                                {kind === 'client' && <span className="2xl:hidden">· {clientGroup(i, byReseller)}</span>}
+                                {kind === 'reseller' && type !== 'Revendeur' && (
+                                  <span className="xl:hidden">· {(subCount.get(i.client.name) ?? 0).toLocaleString('fr-FR')} clients</span>
+                                )}
+                                {hasPacks(i) && i.packs.length > 0 && (
+                                  <span className="truncate xl:hidden">· {i.packs.map((p) => packShort(p.name)).join(' + ')}</span>
+                                )}
+                                {i.client.email && <span className="min-w-0 flex-1 truncate max-2xl:hidden" title={i.client.email}>· {i.client.email}</span>}
+                              </div>
                             </div>
                           </div>
                         </td>
-                        <td className="whitespace-nowrap px-3 py-2 text-text max-2xl:hidden">{i.owner}</td>
+                        <td className="whitespace-nowrap px-3 py-2 text-text max-2xl:hidden">{clientGroup(i, byReseller)}</td>
                         {showContextCol && (
                           <td
                             className={`max-w-[130px] whitespace-nowrap px-2 py-2 xl:px-3 2xl:max-w-[160px] ${type === 'Revendeur' ? '' : 'max-xl:hidden'}`}
@@ -847,7 +894,7 @@ export function ClientsRedesign({
                                 <span className="max-xl:sr-only">clients</span>
                               </button>
                             ) : (
-                              <PackCell info={i} />
+                              byReseller ? <span className="text-text-muted">—</span> : <PackCell info={i} />
                             )}
                           </td>
                         )}
@@ -906,21 +953,24 @@ export function ClientsRedesign({
 
               {/* Cartes (< md) */}
               <ul className="divide-y divide-border md:hidden">
-                {pageRows.map((i) => (
+                {pageRows.map(({ i, kind, indented }) => (
                   <li key={i.client.id}>
                     <button
                       type="button"
                       onClick={() => setOpenId(i.client.id)}
-                      className={`flex w-full flex-col gap-2 p-4 text-left ${FOCUS} ${TRANSITION} active:bg-primary-50`}
+                      className={`relative flex w-full flex-col gap-2 p-4 text-left ${FOCUS} ${TRANSITION} active:bg-primary-50 ${
+                        kind === 'reseller' ? 'bg-primary-50/60 before:absolute before:inset-y-0 before:left-0 before:w-1 before:bg-primary' : indented ? 'pl-8' : ''
+                      }`}
                     >
+                      {indented && <CornerDownRight size={13} className="absolute left-4 top-[18px] text-text-muted" aria-hidden="true" />}
                       <div className="flex w-full items-start justify-between gap-3">
                         <div className="min-w-0">
                           <p className="truncate font-semibold text-text">{i.client.name}</p>
-                          <p className="text-mention text-text-muted">
-                            {i.client.type === 'Revendeur'
-                              ? `Revendeur · ${(subCount.get(i.client.name) ?? 0).toLocaleString('fr-FR')} clients`
-                              : `Client final · ${i.owner}`}
-                          </p>
+                          <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-mention text-text-muted">
+                            <ClientRelationship kind={kind} network={i.client.reseller} />
+                            {kind === 'reseller' && <span>· {(subCount.get(i.client.name) ?? 0).toLocaleString('fr-FR')} clients</span>}
+                            {kind === 'client' && <span>· {clientGroup(i, byReseller)}</span>}
+                          </span>
                           {hasPacks(i) && <div className="mt-1"><PackCell info={i} /></div>}
                         </div>
                         <StatusCell info={i} asOf={asOf} />
@@ -965,7 +1015,20 @@ export function ClientsRedesign({
 
 const TH = 'h-row-head px-2 xl:px-3 text-overline uppercase text-text-muted border-b border-border-strong whitespace-nowrap font-semibold';
 
-const QUICK_ORDER: QuickFilter[] = ['all', 'active', 'inactive', 'blocked', 'expiring', 'offline'];
+const CLIENT_SCOPES = [
+  { id: 'all', label: 'Tous', icon: Users },
+  { id: 'resellers', label: 'Revendeurs', icon: Store },
+  { id: 'tunav', label: 'Tunav', icon: Building2 }
+] as const;
+
+const SCOPE_DESCRIPTION: Record<ClientScope, string> = {
+  all: 'Clients directs, comptes revendeurs et clients de leurs réseaux.',
+  resellers: 'Comptes revendeurs et clients rattachés à un réseau.',
+  tunav: 'Clients directs Tunav, échéances et suivi des équipements.'
+};
+
+const GENERAL_KPIS: QuickFilter[] = ['all', 'active', 'inactive', 'blocked', 'expiring'];
+const RESELLER_KPIS: QuickFilter[] = ['accounts', 'endClients', 'active', 'inactive', 'blocked'];
 
 const QUICK_LABEL: Record<QuickFilter, (w: number) => string> = {
   all: () => 'Tous les clients',
@@ -973,7 +1036,8 @@ const QUICK_LABEL: Record<QuickFilter, (w: number) => string> = {
   inactive: () => 'Non actifs',
   blocked: () => 'Bloqués',
   expiring: (w) => `Échéance ≤ ${w} j`,
-  offline: () => 'Équip. hors ligne'
+  accounts: () => 'Revendeurs',
+  endClients: () => 'Clients rattachés'
 };
 
 const QUICK_META: Record<QuickFilter, { icon: typeof Users; hint: (w: number) => string; tone: string }> = {
@@ -1002,12 +1066,28 @@ const QUICK_META: Record<QuickFilter, { icon: typeof Users; hint: (w: number) =>
     hint: () => 'à renouveler',
     tone: 'text-warning-700 bg-warning-50'
   },
-  offline: {
-    icon: WifiOff,
-    hint: () => 'équipement non connecté',
-    tone: 'text-neutral-700 bg-neutral-50'
+  accounts: {
+    icon: Store,
+    hint: () => 'comptes revendeurs',
+    tone: 'text-primary bg-primary-50'
+  },
+  endClients: {
+    icon: Users,
+    hint: () => 'clients finaux des réseaux',
+    tone: 'text-primary bg-primary-50'
   }
 };
+
+function ClientRelationship({ kind, network }: { kind: ClientKind; network: string }) {
+  if (kind === 'reseller') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-pill border border-primary-200 bg-surface px-1.5 py-0.5 font-medium leading-none text-primary">
+        <Store size={12} aria-hidden="true" /> Revendeur
+      </span>
+    );
+  }
+  return <span className="min-w-0 break-words">{kind === 'linked' ? `Client de ${network}` : 'Client final'}</span>;
+}
 
 function KpiFilter({
   id,
@@ -1015,7 +1095,8 @@ function KpiFilter({
   count,
   loading,
   onSelect,
-  expiryWindow
+  expiryWindow,
+  label
 }: {
   id: QuickFilter;
   selected: boolean;
@@ -1023,14 +1104,14 @@ function KpiFilter({
   loading: boolean;
   onSelect: () => void;
   expiryWindow: number;
+  label?: string;
 }) {
   const m = QUICK_META[id];
   const Icon = m.icon;
   return (
     <button
       type="button"
-      role="tab"
-      aria-selected={selected}
+      aria-pressed={selected}
       onClick={onSelect}
       disabled={loading}
       className={`group flex min-w-0 shrink-0 flex-col gap-1 rounded-card border bg-surface p-3 text-left shadow-card max-sm:w-[150px] ${FOCUS} ${TRANSITION} ${
@@ -1038,8 +1119,8 @@ function KpiFilter({
       }`}
     >
       <span className="flex items-center justify-between gap-2">
-        <span className={`truncate text-small font-medium ${selected ? 'text-primary' : 'text-text'}`}>
-          {QUICK_LABEL[id](expiryWindow)}
+        <span className={`min-w-0 text-small font-medium leading-snug ${selected ? 'text-primary' : 'text-text'}`}>
+          {label ?? QUICK_LABEL[id](expiryWindow)}
         </span>
         <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-control ${m.tone}`} aria-hidden="true">
           <Icon size={15} />
