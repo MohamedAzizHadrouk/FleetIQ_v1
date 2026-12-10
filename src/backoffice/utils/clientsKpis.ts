@@ -166,10 +166,13 @@ export function computeClients(input: ClientsKpiInput) {
     const blockedInDays =
       active && exp && exp < asOf && exp >= addDays(asOf, -graceDays) ? Math.max(0, Math.round(daysBetween(asOf, addDays(exp, graceDays)))) : null;
     const eqs = c.type === 'Revendeur' ? byReseller.get(c.name) ?? [] : byClient.get(c.name) ?? [];
-    // Packs : packs des équipements + packs affectés sans équipement (doc T-01, point 5)
-    const packCount = new Map<number, number>();
-    for (const e of eqs) if (e.packId != null && c.type !== 'Revendeur') packCount.set(e.packId, (packCount.get(e.packId) ?? 0) + 1);
-    for (const a of c.packs) if (!packCount.has(a.packId)) packCount.set(a.packId, 0);
+    // Une affectation reste visible même sans équipement. Le parc ne crée pas d'achat implicite.
+    const packCount = new Map(c.packs.map(({packId}) => [packId, 0]));
+    for (const e of eqs) {
+      if (e.packId != null && c.type !== 'Revendeur' && packCount.has(e.packId)) {
+        packCount.set(e.packId, (packCount.get(e.packId) ?? 0) + 1);
+      }
+    }
     const packs = Array.from(packCount.entries()).map(([packId, n]) => ({ packId, name: packName.get(packId) ?? `Pack ${packId}`, equipments: n }));
     const connected = eqs.filter(isConnected).length;
     const never = eqs.filter(isNever).length;

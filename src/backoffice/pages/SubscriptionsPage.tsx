@@ -9,18 +9,13 @@
  * Hors périmètre (décision 2026-11-14) : filtre B2B / B2C, « changements d'offre » (historique dans la fiche client),
  * « Packs vendus aux revendeurs ».
  */
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Search,
   Edit2,
   AlertTriangle,
   CheckCircle2,
   Package,
-  XCircle,
-  ChevronDown,
-  ChevronRight,
-  Check,
   ListChecks,
   CreditCard,
   Ban,
@@ -42,7 +37,6 @@ import { ALERT_META, alertDetail } from '../components/packs/packsAlerts';
 import { FeaturesSection, PacksChosenSection, UsageSection } from '../components/packs/PacksCharts';
 import {
   useFleetStore,
-  EQUIPMENT_TYPES,
   type ClientPackAssignment,
   type EquipmentType,
   type FleetClient,
@@ -52,7 +46,6 @@ import { useBackofficePermissions, useBackofficeRole } from '../hooks/useBackoff
 import { startOfDay, toIsoDate, parseDate } from '../state/mock/dates';
 import type { TodoItem } from '../utils/dashboardKpis';
 import { applyClientBlock, applyPaymentValidation, validatePaymentExpiry } from '../utils/clientPayment';
-import { FEATURE_CATALOG, countSelectedLeaves, flattenLeafIds, toggleAllLeaves, type FeatureNode } from '../utils/packFeatureCatalog';
 import {
   computePacks,
   fmt,
@@ -100,8 +93,11 @@ const PERIOD_PARAM: Record<string, PeriodKind> = { '7j': '7d', '30j': '30d', '3m
 export function SubscriptionsPage() {
   const {
     packs: basePacks,
+    setPacks,
     clients: allClients,
     setClients,
+    offerChanges,
+    setOfferChanges,
     equipments,
     mockToday,
     dashboardSettings,
@@ -109,15 +105,55 @@ export function SubscriptionsPage() {
   } = useFleetStore();
   const permissions = useBackofficePermissions();
   const backofficeRole = useBackofficeRole();
-  const canCreateEditPacks = permissions?.subscriptions.canCreateEdit ?? false;
   const canAssignPacks = permissions?.subscriptions.canAssignPacks ?? false;
   const canManagePayment = permissions?.subscriptions.canManagePayment ?? false;
-  const allLeafFeatureIds = useMemo(() => flattenLeafIds(FEATURE_CATALOG), []);
-  const equipmentTypes = EQUIPMENT_TYPES;
   const today = useMemo(() => startOfDay(mockToday), [mockToday]);
   const todayIso = toIsoDate(today);
 
-  const [packs, setPacks] = useState<Pack[]>(basePacks as Pack[]);
+  const packs = basePacks as Pack[];
+  type MountOptions = NonNullable<Parameters<typeof mountPacksMaquette>[1]>;
+  const packBridge = useRef<MountOptions>({});
+  packBridge.current = {
+    data: { clients: allClients, equipments, packs, offerChanges, now: mockToday, connectionHours: disconnectThresholdHours },
+    onSavePack: (pack) => setPacks((current) =>
+      current.some((entry) => entry.id === pack.id)
+        ? current.map((entry) => entry.id === pack.id ? pack : entry)
+        : [...current, pack]
+    ),
+    onAssignPacks: (clientId, selections) => {
+      const client = allClients.find((entry) => entry.id === clientId);
+      if (!client) return;
+      const previous = new Map(client.packs.map((assignment) => [assignment.packId, assignment]));
+      const assignments = selections.flatMap(([packId, assignedAt]) => {
+        const existing = previous.get(packId);
+        if (existing) return [existing];
+        const pack = packs.find((entry) => entry.id === packId);
+        return pack ? [{ packId, assignedAt, expiresAt: client.expiry, vehicleLimit: pack.vehicleLimit, equipmentLimits: {} }] : [];
+      });
+      const purchases = assignments.filter((assignment) => !previous.has(assignment.packId));
+      if (purchases.length) {
+        setOfferChanges((history) => [...history, ...purchases.map((assignment) => ({
+          clientId,
+          toPackId: assignment.packId,
+          fromPackId: null,
+          date: assignment.assignedAt ?? todayIso,
+          direction: 'nouveau' as const
+        }))]);
+      }
+      setClients((current) => current.map((entry) => entry.id === clientId ? { ...entry, packs: assignments } : entry));
+    },
+    onPayment: (clientId, expiry) => setClients((current) => current.map((client) =>
+      client.id !== clientId ? client : expiry ? applyPaymentValidation(client, expiry) : applyClientBlock(client, todayIso)
+    ))
+  };
+  const mountPacks = useCallback((root: HTMLElement, options: MountOptions) =>
+    mountPacksMaquette(root, {
+      ...options,
+      data: packBridge.current.data,
+      onSavePack: (pack) => packBridge.current.onSavePack?.(pack),
+      onAssignPacks: (clientId, assignments) => packBridge.current.onAssignPacks?.(clientId, assignments),
+      onPayment: (clientId, expiry) => packBridge.current.onPayment?.(clientId, expiry)
+    }), []);
 
   /* ---------- barre d'outils : période + comparaison ---------- */
   const [periodKind, setPeriodKind] = useState<PeriodKind>('30d');
@@ -248,16 +284,6 @@ export function SubscriptionsPage() {
     return [item('critique', 1), item('bloques', 1), item('hors_pack', 2), item('anticiper', 3)].filter((t) => t.count > 0);
   }, [data]);
 
-  // --- Create/Edit pack modal ---
-  const [isPackModalOpen, setIsPackModalOpen] = useState(false);
-  const [packEditingId, setPackEditingId] = useState<number | null>(null);
-  const [packName, setPackName] = useState('');
-  const [packDescription, setPackDescription] = useState('');
-  const [packEquipments, setPackEquipments] = useState<EquipmentType[]>([]);
-  const [selectedFeatures, setSelectedFeatures] = useState<Set<string>>(new Set());
-  const [featureSearch, setFeatureSearch] = useState('');
-  const [expandedNodes, setExpandedNodes] = useState<Set<string>>(new Set(['module:suivie', 'module:parc']));
-
   // --- Assign pack to client modal ---
   const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
   const [clientToAssign, setClientToAssign] = useState<FleetClient | null>(null);
@@ -274,56 +300,6 @@ export function SubscriptionsPage() {
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [clientForPayment, setClientForPayment] = useState<FleetClient | null>(null);
   const [newExpiry, setNewExpiry] = useState('');
-
-  const openCreatePackModal = () => {
-    setPackEditingId(null);
-    setPackName('');
-    setPackDescription('');
-    setPackEquipments([]);
-    setSelectedFeatures(new Set());
-    setFeatureSearch('');
-    setExpandedNodes(new Set(['module:suivie', 'module:parc']));
-    setIsPackModalOpen(true);
-  };
-
-  const openEditPackModal = (pack: Pack) => {
-    setPackEditingId(pack.id);
-    setPackName(pack.name);
-    setPackDescription(pack.description);
-    setPackEquipments(pack.supportedEquipments);
-    setSelectedFeatures(new Set(pack.features));
-    setFeatureSearch('');
-    setExpandedNodes(new Set(['module:suivie', 'module:parc', 'module:alerte', 'module:rapport', 'module:dashboard']));
-    setIsPackModalOpen(true);
-  };
-
-  const upsertPack = () => {
-    const name = packName.trim();
-    if (!name) return;
-
-    const features = Array.from(selectedFeatures);
-    const existing = packEditingId != null ? packs.find((p) => p.id === packEditingId) : undefined;
-    const nextPack: Omit<Pack, 'id'> = {
-      name,
-      description: packDescription.trim(),
-      // donnée gardée (Pack.Color du schéma), plus modifiable à l'écran
-      color: existing?.color ?? 'blue',
-      vehicleLimit: existing?.vehicleLimit ?? 50,
-      supportedEquipments: Array.from(new Set(packEquipments)).sort((a, b) => a.localeCompare(b)),
-      features,
-      isActive: true
-    };
-
-    setPacks((prev) => {
-      if (packEditingId === null) {
-        const nextId = prev.length ? Math.max(...prev.map((p) => p.id)) + 1 : 1;
-        return [...prev, { id: nextId, ...nextPack }];
-      }
-      return prev.map((p) => (p.id === packEditingId ? { ...p, ...nextPack, id: packEditingId } : p));
-    });
-
-    setIsPackModalOpen(false);
-  };
 
   const openAssignModal = (client: FleetClient) => {
     setClientToAssign(client);
@@ -388,120 +364,6 @@ export function SubscriptionsPage() {
     setIsPaymentModalOpen(false);
   };
 
-  const matchesFeatureSearch = (label: string) => {
-    const q = featureSearch.trim().toLowerCase();
-    if (!q) return true;
-    return label.toLowerCase().includes(q);
-  };
-
-  const doesNodeMatch = (node: FeatureNode): boolean => {
-    if (matchesFeatureSearch(node.label)) return true;
-    if (!node.children) return false;
-    return node.children.some(doesNodeMatch);
-  };
-
-  const toggleNodeExpanded = (id: string) => {
-    setExpandedNodes((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
-  const renderFeatureTree = (nodes: FeatureNode[], depth = 0) => {
-    return nodes
-      .filter((n) => (featureSearch.trim() ? doesNodeMatch(n) : true))
-      .map((node) => {
-        const isLeaf = !node.children || node.children.length === 0;
-        const expanded = expandedNodes.has(node.id);
-        const pad = depth * 12;
-
-        if (isLeaf) {
-          const checked = selectedFeatures.has(node.id);
-          return (
-            <label
-              key={node.id}
-              className="flex items-start gap-3 py-2 px-2 rounded-control hover:bg-surface-muted cursor-pointer"
-              style={{ paddingLeft: 12 + pad }}
-            >
-              <input
-                type="checkbox"
-                checked={checked}
-                onChange={() => {
-                  setSelectedFeatures((prev) => {
-                    const next = new Set(prev);
-                    if (next.has(node.id)) next.delete(node.id);
-                    else next.add(node.id);
-                    return next;
-                  });
-                }}
-                className="mt-0.5 h-4 w-4 border-border-strong text-primary focus-visible:ring-focus"
-              />
-              <span className="text-small text-text">{node.label}</span>
-            </label>
-          );
-        }
-
-        const { selected, total } = countSelectedLeaves(node, selectedFeatures);
-        const isAllSelected = total > 0 && selected === total;
-        const isPartiallySelected = selected > 0 && selected < total;
-
-        return (
-          <div key={node.id} className="rounded-control">
-            <div
-              className="flex items-center gap-2 py-2 px-2 rounded-control hover:bg-surface-muted"
-              style={{ paddingLeft: 8 + pad }}
-            >
-              <button
-                type="button"
-                onClick={() => toggleNodeExpanded(node.id)}
-                className="p-1 rounded-control hover:bg-surface border border-transparent hover:border-border text-text-muted"
-                aria-label={expanded ? 'Réduire' : 'Déplier'}
-              >
-                {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  const next = toggleAllLeaves(node, selectedFeatures, !isAllSelected);
-                  setSelectedFeatures(next);
-                }}
-                className={`h-4 w-4 rounded-control border flex items-center justify-center ${
-                  isAllSelected
-                    ? 'bg-primary border-primary text-text-inverse'
-                    : isPartiallySelected
-                      ? 'bg-primary-100 border-primary-200 text-primary'
-                      : 'bg-surface border-border-strong text-text'
-                }`}
-                aria-label="Sélectionner/désélectionner tout"
-                title="Sélectionner/désélectionner tout"
-              >
-                {(isAllSelected || isPartiallySelected) && <Check size={12} />}
-              </button>
-
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <span className="font-medium text-small text-text truncate">{node.label}</span>
-                  <span className="text-mention text-text-muted">
-                    {selected}/{total}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {expanded && node.children && (
-              <div className="pl-2">{renderFeatureTree(node.children, depth + 1)}</div>
-            )}
-          </div>
-        );
-      });
-  };
-
-  const selectedFeatureCount = selectedFeatures.size;
-  const totalLeafFeatureCount = allLeafFeatureIds.length;
-
   const exportPacksExcel = () => exportPacksListToExcel(filteredPacks as unknown as StorePack[]);
   const exportPacksPdf = () => exportPacksListToPdf(filteredPacks as unknown as StorePack[]);
   const exportPackClientsExcel = () => exportPackClientsToExcel(filteredClients, packById as unknown as Map<number, StorePack>);
@@ -530,167 +392,10 @@ export function SubscriptionsPage() {
       <MaquettePage
         slug="packs"
         markup={packsMarkup}
-        mount={mountPacksMaquette}
+        mount={mountPacks}
         view={''}
         role={backofficeRole ?? ''}
-        actions={canCreateEditPacks ? { 'Nouveau pack': () => openCreatePackModal() } : undefined}
       />
-
-      <Modal
-        isOpen={isPackModalOpen}
-        onClose={() => setIsPackModalOpen(false)}
-        title={packEditingId === null ? 'Créer un pack' : 'Modifier un pack'}
-        size="xl"
-      >
-        <div className="flex flex-col min-h-[70vh]">
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 flex-1 min-h-0">
-            <div className="lg:col-span-1 space-y-4">
-            <div>
-              <label className="block text-label font-medium text-text mb-1">Nom du pack</label>
-              <input
-                type="text"
-                value={packName}
-                onChange={(e) => setPackName(e.target.value)}
-                placeholder="Ex: Pack Premium"
-                className="w-full px-3 py-2 border border-border-strong rounded-card focus-visible:ring-3 focus-visible:ring-focus focus-visible:border-transparent text-small transition-shadow"
-              />
-            </div>
-
-            <div>
-              <label className="block text-label font-medium text-text mb-1">Description</label>
-              <textarea
-                value={packDescription}
-                onChange={(e) => setPackDescription(e.target.value)}
-                placeholder="Décrivez l’objectif du pack…"
-                rows={4}
-                className="w-full px-3 py-2 border border-border-strong rounded-card focus-visible:ring-3 focus-visible:ring-focus focus-visible:border-transparent text-small transition-shadow"
-              />
-            </div>
-
-
-            <div className="border border-border rounded-control p-3 bg-surface">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <div className="text-small font-medium text-text">Types d’équipements supportés</div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setPackEquipments(equipmentTypes)}
-                  className="px-3 py-1.5 text-mention font-medium text-text bg-surface-muted border border-border rounded-control hover:bg-surface-muted transition-colors duration-fast ease-standard"
-                  title="Ajouter tous les types"
-                >
-                  Tout ajouter
-                </button>
-              </div>
-
-              <div className="mt-3 space-y-2">
-                {equipmentTypes.map((t) => {
-                  const enabled = packEquipments.includes(t);
-                  return (
-                    <div key={t} className="flex items-center gap-3">
-                      <label className="flex items-center gap-2 min-w-[140px]">
-                        <input
-                          type="checkbox"
-                          checked={enabled}
-                          onChange={(e) => {
-                            const checked = e.target.checked;
-                            setPackEquipments((prev) => {
-                              if (checked) return [...prev, t];
-                              return prev.filter((x) => x !== t);
-                            });
-                          }}
-                          className="h-4 w-4 border-border-strong text-primary focus-visible:ring-focus"
-                        />
-                        <span className="text-small text-text">{t}</span>
-                      </label>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="bg-surface-muted border border-border rounded-control p-3 text-small text-text flex items-start gap-2">
-              <CheckCircle2 className="mt-0.5 text-text-muted" size={16} />
-              <div>
-                <div className="font-medium">Fonctionnalités sélectionnées</div>
-                <div className="text-text-muted text-mention mt-1">
-                  {selectedFeatureCount}/{totalLeafFeatureCount} sélectionnées
-                </div>
-              </div>
-            </div>
-
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setSelectedFeatures(new Set(allLeafFeatureIds))}
-                className="w-full px-3 py-2 text-small font-medium text-text bg-surface border border-border rounded-control hover:bg-surface-muted transition-colors duration-fast ease-standard"
-              >
-                Tout sélectionner
-              </button>
-              <button
-                type="button"
-                onClick={() => setSelectedFeatures(new Set())}
-                className="w-full px-3 py-2 text-small font-medium text-text bg-surface border border-border rounded-control hover:bg-surface-muted transition-colors duration-fast ease-standard"
-              >
-                Tout retirer
-              </button>
-            </div>
-            </div>
-
-            <div className="lg:col-span-2 space-y-3 flex flex-col min-h-0">
-            <div className="flex items-center gap-3">
-              <div className="relative w-full">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" size={16} />
-                <input
-                  type="text"
-                  placeholder="Rechercher une fonctionnalité…"
-                  value={featureSearch}
-                  onChange={(e) => setFeatureSearch(e.target.value)}
-                  className="w-full pl-9 pr-4 py-2 bg-surface border border-border-strong rounded-card focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-focus text-small transition-shadow"
-                />
-              </div>
-              <button
-                type="button"
-                onClick={() => setExpandedNodes(new Set(FEATURE_CATALOG.map((m) => m.id)))}
-                className="px-3 py-2 text-small font-medium text-text bg-surface border border-border rounded-control hover:bg-surface-muted transition-colors duration-fast ease-standard"
-                title="Déplier les modules"
-              >
-                Déplier
-              </button>
-              <button
-                type="button"
-                onClick={() => setExpandedNodes(new Set())}
-                className="px-3 py-2 text-small font-medium text-text bg-surface border border-border rounded-control hover:bg-surface-muted transition-colors duration-fast ease-standard"
-                title="Réduire les modules"
-              >
-                Réduire
-              </button>
-            </div>
-
-            <div className="border border-border rounded-control flex-1 min-h-0 overflow-auto">
-              <div className="p-2">{renderFeatureTree(FEATURE_CATALOG)}</div>
-            </div>
-            </div>
-          </div>
-
-          <div className="flex justify-end gap-3 pt-5 mt-6 border-t border-border-subtle">
-          <button
-            onClick={() => setIsPackModalOpen(false)}
-            className="px-4 py-2 text-small font-medium text-text bg-surface border border-border rounded-control hover:bg-surface-muted transition-colors duration-fast ease-standard inline-flex items-center gap-2"
-          >
-            <XCircle size={16} />
-            Annuler
-          </button>
-          <button
-            onClick={upsertPack}
-            className="px-4 py-2 text-small font-medium text-text-inverse bg-primary rounded-card hover:bg-primary-hover transition-colors duration-fast ease-standard"
-          >
-            Enregistrer
-          </button>
-          </div>
-        </div>
-      </Modal>
-
       {/* --- PAYMENT MODAL --- */}
       <Modal
         isOpen={isPaymentModalOpen}
