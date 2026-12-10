@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -47,7 +47,7 @@ import {
   INACTIVITY_DAYS,
   type ActivityBucket
 } from './cells';
-import { ClientsBiPanel } from './ClientsBiPanel';
+import { ClientsBiPanel, type NetworkMetric } from './ClientsBiPanel';
 
 /* ------------------------------------------------------------------ */
 /* Types                                                              */
@@ -83,38 +83,48 @@ type Props = {
 const PAGE_SIZES = [10, 25, 50] as const;
 
 /* ---- Filtres avancés ---- */
-type ExpiryFilter = 'j15' | 'j30' | 'j60' | 'expire' | 'plus60';
+type ExpiryFilter = 'j15' | 'fenetre' | 'j60' | 'expire' | 'plus60';
 type ActivityFilter = ActivityBucket;
-type EquipFilter = 'tous' | 'horsligne' | 'jamais' | 'aucun';
+type EquipFilter = 'affectes' | 'connectes' | 'tous' | 'horsligne' | 'jamais' | 'aucun';
+type BiListFilters = {
+  status?: ClientState;
+  expiry?: ExpiryFilter;
+  month?: string;
+  activity?: ActivityFilter;
+  equip?: EquipFilter;
+};
 
-const EXPIRY_LABEL: Record<ExpiryFilter, string> = {
+const expiryLabels = (windowDays: number): Record<ExpiryFilter, string> => ({
   expire: 'Expiré (avant blocage)',
   j15: 'Dans 15 jours ou moins',
-  j30: 'Dans 30 jours ou moins',
+  fenetre: `Dans ${windowDays} jours ou moins`,
   j60: 'Dans 60 jours ou moins',
   plus60: 'Dans plus de 60 jours'
-};
+});
 const EQUIP_LABEL: Record<EquipFilter, string> = {
+  affectes: 'Au moins un équipement affecté',
+  connectes: 'Au moins un équipement connecté',
   tous: 'Tous connectés',
   horsligne: 'Au moins un hors ligne',
   jamais: 'Au moins un jamais connecté',
   aucun: 'Sans équipement'
 };
 
-function matchExpiry(i: ClientInfo, f: ExpiryFilter) {
+function matchExpiry(i: ClientInfo, f: ExpiryFilter, windowDays: number) {
   const d = i.daysToExpiry;
   if (d == null) return false;
   if (f === 'expire') return i.active && d < 0;
   if (f === 'plus60') return d > 60;
-  const max = f === 'j15' ? 15 : f === 'j30' ? 30 : 60;
   // Les expirés encore actifs (délai de grâce) sont inclus : ils sont à renouveler en premier.
-  // « Dans 30 jours ou moins » = exactement l’indicateur « Échéance ≤ 30 j ».
-  return i.active && d <= max;
+  return isExpiring(i, f === 'j15' ? 15 : f === 'fenetre' ? windowDays : 60);
 }
 function matchActivity(i: ClientInfo, f: ActivityFilter, asOf: Date) {
   return activityBucket(i, asOf) === f;
 }
 function matchEquip(i: ClientInfo, f: EquipFilter) {
+  // Les comptes revendeurs agrègent les équipements déjà comptés chez leurs clients.
+  if (f === 'affectes') return i.client.type !== 'Revendeur' && i.assigned > 0;
+  if (f === 'connectes') return i.client.type !== 'Revendeur' && i.connected > 0;
   if (f === 'aucun') return i.assigned === 0;
   if (f === 'tous') return i.assigned > 0 && i.connected === i.assigned;
   if (f === 'jamais') return i.neverConnected > 0;
@@ -185,6 +195,8 @@ export function ClientsRedesign({
   const [page, setPage] = useState(1);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [openId, setOpenId] = useState<number | null>(initialClientId ?? null);
+  const clientListRef = useRef<HTMLElement>(null);
+  const expiryOptions = expiryLabels(expiryWindow);
   const [biOn, setBiOn] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem('fiq.clients.bi') === '1';
@@ -264,8 +276,8 @@ export function ClientsRedesign({
   const passDims = (i: ClientInfo, skip?: Dim) => {
     if (skip !== 'status' && status && clientState(i, asOf) !== status) return false;
     if (skip !== 'expiry') {
-      if (expiryF && !matchExpiry(i, expiryF)) return false;
-      if (expiryMonth && !(i.client.expiry ?? '').startsWith(expiryMonth)) return false;
+      if (expiryF && !matchExpiry(i, expiryF, expiryWindow)) return false;
+      if (expiryMonth && (!i.active || !(i.client.expiry ?? '').startsWith(expiryMonth))) return false;
     }
     if (skip !== 'equip' && equip && !matchEquip(i, equip)) return false;
     return true;
@@ -305,7 +317,7 @@ export function ClientsRedesign({
       const vb = val(b);
       return (va < vb ? -1 : va > vb ? 1 : 0) * sort.dir;
     });
-  }, [base, status, expiryF, expiryMonth, equip, sort, type, reseller]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [base, status, expiryF, expiryMonth, equip, expiryWindow, sort, type, reseller]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => setPage(1), [query, owner, type, reseller, status, pack, expiryF, expiryMonth, activity, equip, pageSize]);
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
@@ -337,6 +349,36 @@ export function ClientsRedesign({
     if (type === 'Revendeur') changeType('');
     setOwner(o);
   };
+
+  const openBiList = (ownerName: string, filters: BiListFilters) => {
+    resetAll();
+    setOwner(ownerName);
+    setPage(1);
+    setFiltersOpen(true);
+    setMoreOpen(Boolean(filters.expiry || filters.month || filters.activity || filters.equip));
+    if (filters.status) setStatus(filters.status);
+    if (filters.expiry) setExpiryF(filters.expiry);
+    if (filters.month) setExpiryMonth(filters.month);
+    if (filters.activity) setActivity(filters.activity);
+    if (filters.equip) setEquip(filters.equip);
+
+    requestAnimationFrame(() => {
+      const list = clientListRef.current;
+      list?.focus({ preventScroll: true });
+      list?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    });
+  };
+
+  const openNetworkMetric = (ownerName: string, metric: NetworkMetric) => {
+    switch (metric) {
+      case 'assigned': return openBiList(ownerName, { equip: 'affectes' });
+      case 'connected': return openBiList(ownerName, { equip: 'connectes' });
+      case 'expiring': return openBiList(ownerName, { expiry: 'fenetre' });
+      case 'blocked': return openBiList(ownerName, { status: 'blocked' });
+      case 'clients': return openBiList(ownerName, {});
+    }
+  };
+  const biOwner = type === 'Revendeur' ? '' : owner;
   const advancedCount = [pack, expiryF || expiryMonth, activity, equip].filter(Boolean).length;
 
   /** Indicateurs : sélection et clic = lecture / écriture des mêmes filtres que les menus */
@@ -345,7 +387,7 @@ export function ClientsRedesign({
     active: status === 'active',
     inactive: status === 'inactive',
     blocked: status === 'blocked',
-    expiring: expiryF === 'j30',
+    expiring: expiryF === 'fenetre',
     offline: equip === 'horsligne'
   };
   const selectCard = (k: QuickFilter) => {
@@ -357,8 +399,8 @@ export function ClientsRedesign({
     } else if (k === 'active' || k === 'inactive' || k === 'blocked') setStatus(status === k ? '' : k);
     else if (k === 'expiring') {
       setExpiryMonth('');
-      setExpiryF(expiryF === 'j30' ? '' : 'j30');
-      setMoreOpen(true); // le menu Échéance reste visible et affiche « Dans 30 jours ou moins »
+      setExpiryF(expiryF === 'fenetre' ? '' : 'fenetre');
+      setMoreOpen(true);
     } else {
       setEquip(equip === 'horsligne' ? '' : 'horsligne');
       setMoreOpen(true);
@@ -475,26 +517,24 @@ export function ClientsRedesign({
         {biOn && load === 'ready' && rows.length > 0 && (
           <ClientsBiPanel
             rows={rows}
-            owner={type === 'Revendeur' ? '' : owner}
+            owner={biOwner}
             onOwner={pickOwner}
+            onMetric={openNetworkMetric}
+            onStatusOwner={(ownerName, selectedStatus) => openBiList(ownerName, { status: selectedStatus })}
             expiryWindow={expiryWindow}
             asOf={asOf}
-            onActivity={(a) => {
-              setActivity(a);
-              setMoreOpen(true);
-            }}
-            onMonth={(m) => {
-              setExpiryMonth(m);
-            }}
-            onOpenClient={(id) => setOpenId(id)}
+            onActivity={(bucket) => openBiList(biOwner, { activity: bucket })}
+            onMonth={(month) => openBiList(biOwner, { month })}
           />
         )}
 
         {/* ---------------- Liste ---------------- */}
         <section
+          ref={clientListRef}
           id="clients-list"
           aria-labelledby="clients-list-title"
-          className="min-w-0 overflow-hidden rounded-card border border-border bg-surface shadow-card"
+          tabIndex={-1}
+          className="min-w-0 scroll-mt-24 overflow-hidden rounded-card border border-border bg-surface shadow-card"
         >
           <h2 id="clients-list-title" className="sr-only">
             Liste des clients
@@ -644,10 +684,10 @@ export function ClientsRedesign({
                 }}
               >
                 <option value="">Toutes les échéances</option>
-                {expiryMonth && <option value={`m:${expiryMonth}`}>En {monthLabel(expiryMonth)}</option>}
-                {(Object.keys(EXPIRY_LABEL) as ExpiryFilter[]).map((k) => (
+                {expiryMonth && <option value={`m:${expiryMonth}`}>À renouveler en {monthLabel(expiryMonth)}</option>}
+                {(Object.keys(expiryOptions) as ExpiryFilter[]).map((k) => (
                   <option key={k} value={k}>
-                    {EXPIRY_LABEL[k]}
+                    {expiryOptions[k]}
                   </option>
                 ))}
               </MoreFilter>
