@@ -1,6 +1,6 @@
 /* eslint-disable */
 // @ts-nocheck
-import { EQUIPMENT_STOCK } from '../../../state/mock/equipmentStock';
+import { parseDate } from '../../../state/mock/dates';
 /**
  * Script de la maquette validée Equipements-v3.html (FleetAdmin-maquettes v3), généré par scripts/port-maquette.py.
  * Même données, mêmes calculs, mêmes fenêtres que la maquette ; monté par la page React du back-office.
@@ -36,11 +36,10 @@ export function mount(__root, opts = {}) {
 
 /* ===================== Données : lues dans le tableau « Équipements : propriétaire et connexion » ===================== */
 // Le tableau reste la source : chaque chiffre du tableau de bord est recalculé à partir de ses lignes.
-const REF = new Date('2026-10-01T12:00:00');          // date des données du tableau (« 30/09/2026 · il y a 1 j »)
+const REF = new Date(opts.data.now);
 const $ = s => __root.querySelector(s), $$ = s => [...__root.querySelectorAll(s)];
 const MOIS = ['janv.','févr.','mars','avr.','mai','juin','juil.','août','sept.','oct.','nov.','déc.'];
 const pct = (a,b) => b ? Math.round(a*100/b) : 0;
-const parseD = s => { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s || ''); return m ? new Date(+m[3], +m[2]-1, +m[1], 12) : null; };
 const fmtD = d => d ? d.toLocaleDateString('fr-FR') : '—';
 const daysFrom = d => d ? Math.round((REF - d) / 864e5) : null;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -55,79 +54,48 @@ const ST = {
 const ORDER = ['on','off','wait','stock'];
 const stHtml = k => `<span class="st" style="color:${ST[k].fg}"><i style="background:${ST[k].c}"></i>${ST[k].l}</span>`;
 
-/* ===================== Parc élargi : lignes ajoutées au tableau, même format ===================== */
-// compte connecté : '' = super admin Tunav, sinon le revendeur (il ne voit que ses clients ; pas de Packs ni de Puces)
-const FA_VIEW = (() => { try { return localStorage.getItem('fa-view') || ''; } catch (e) { return ''; } })();
+/* Les lignes, les fiches et les KPI utilisent le même parc que Gestion Clients. */
+const FA_VIEW = localStorage.getItem('fa-view') || '';
 __root.classList.toggle('as-rev', !!FA_VIEW);
 $('#who').value = FA_VIEW;
-const RES = ['Tunav', 'MyCom', 'FleetPro Sfax', 'NavSud'].filter(r => !FA_VIEW || r === FA_VIEW);   // Tunav (clients directs) toujours en premier
+const source = opts.data.equipments.filter(e => !FA_VIEW || e.reseller === FA_VIEW);
+const packNames = new Map(opts.data.packs.map(p => [p.id,p]));
+const simOffers = new Map(opts.data.simOffers.map(o => [o.id,o.name]));
+const sims = new Map(opts.data.simCards.filter(s => s.equipmentId != null).map(s => [s.equipmentId,s]));
+const RES = [...new Set(source.map(e=>e.reseller))].sort((a,b)=>(a==='Tunav'?-1:b==='Tunav'?1:a.localeCompare(b,'fr')));
 const resName = r => r === 'Tunav' ? 'Tunav · clients directs' : r;
-(function grow(){
-  let x = 20261002; const rnd = () => (x = (x * 1103515245 + 12345) % 2147483648) / 2147483648;
-  const int = (a, b) => a + Math.floor(rnd() * (b - a + 1));
-  const pick = w => { let r = rnd() * w.reduce((a, p) => a + p[1], 0); for (const p of w) if ((r -= p[1]) < 0) return p; return w[0]; };
-  const NET = [
-    { r:'Tunav', inst:.88, conn:.84, cl:[['Transport Express',22],['Transport Urbain Tunis',30],['Société Médicale ABC',14],['Fret International',20],['Distribution Nord',12],['BTP Carthage',26],['Agri Transport Béja',16],['Cimenterie du Nord',24],['Pharma Distribution',18],['Sotra Bâtiment',28]] },
-    { r:'MyCom', inst:.74, conn:.66, cl:[['MyCom',30],['Livraison Rapide',26],['Logistique Sud',34],['Transport Sahel',28],['Bus Côtier',36]] },
-    { r:'FleetPro Sfax', inst:.82, conn:.78, cl:[['Taxi Sfax',40],['Frigo Express',24],['Location Auto Plus',30],['Sfax Logistique',22],['Huilerie Sahel',18]] },
-    { r:'NavSud', inst:.68, conn:.72, cl:[['Gabès Transport',32],['Djerba Tours',26],['Sud Carburants',22],['Médenine BTP',20],['Oasis Express',28]] },
-  ];
-  const SOLD = [['FMB920',30],['FMC130',24],['ETX',17],['FMB120',13],['ET6',9],['FMC003',4],['FMB140',3]];
-  const STOCK = [['FMB140',26],['FMC003',22],['ET6',18],['FMC130',14],['FMB120',10],['FMB920',6],['ETX',4]];
-  const PACK = [['FleetIQ Secure',40,'p-blue'],['FleetIQ Pro',28,'p-indigo'],['FleetIQ Mechanic',14,'p-amber'],['FleetIQ Vision',10,'p-green'],['Aucun pack',8]];
-  const OFFER = [['Data 1 Go · Orange',3],['Data 5 Go + SMS · Télécom',3],['Data 2 Go · Ooredoo',2],['Data 500 Mo · Orange',2]];
-  const dt = d => { const t = new Date(REF - d * 864e5); return [t.getDate(), t.getMonth() + 1].map(v => String(v).padStart(2, '0')).join('/') + '/' + t.getFullYear(); };
-  const sim = () => `+216 ${int(20, 99)} ${int(10, 99)} ${int(10, 99)} ${int(10, 99)}`;
-  const red = 'style="color: #B91C1C"', none = '<td style="color: #475569">—</td>';
-  let seq = 1001, stk = 5; const rows = [];
-  NET.forEach(n => n.cl.forEach(([client, cnt]) => {
-    const pI = Math.min(.97, Math.max(.4, n.inst + (rnd() - .5) * .24)), pC = Math.min(.97, Math.max(.35, n.conn + (rnd() - .5) * .3));
-    for (let k = 0; k < cnt; k++) {
-      const type = pick(SOLD)[0], pk = pick(PACK), st = rnd() > pI ? 'wait' : rnd() < pC ? 'on' : 'off';
-      let aff = st === 'wait' ? (rnd() < .5 ? int(3, 30) : int(31, 420)) : int(30, 1000);
-      const ad = new Date(REF - aff * 864e5), imei = `EQ-${ad.getFullYear()}-${seq++}`;
-      const pack = pk[0] === 'Aucun pack' ? '<td style="color: #475569">Aucun pack</td>' : `<td><span class="pill ${pk[2]}">${pk[0]}</span></td>`;
-      const simC = `<td class="num">${sim()}<span class="sub">${pick(OFFER)[0]}</span></td>`;
-      let last, conn, stat, inst, bg = '';
-      if (st === 'wait') { last = '<td>—</td>'; conn = none; stat = '<td><span class="pill p-amber">Non installé</span></td>'; inst = `<td style="color: #B45309">En attente depuis ${aff} j</td>`; bg = ' style="background: #FFFBEB"'; }
-      else {
-        const ago = st === 'on' ? (rnd() < .7 ? int(1, 2) : int(3, 7)) : Math.min(aff - 5, rnd() < .25 ? int(8, 14) : int(15, 600));
-        const act = st === 'on' ? int(16, 30) : ago < 30 ? int(0, 30 - ago) : 0;
-        last = st === 'on' ? `<td class="num">${dt(ago)}<span class="sub">il y a ${ago} j</span></td>` : `<td class="num" ${red}>${dt(ago)}<span class="sub" style="color: #B91C1C; font-weight: 600">il y a ${ago} j</span></td>`;
-        conn = st === 'on' ? `<td><span class="pill p-green">Connecté</span><span class="sub">${act} / 30 j</span></td>` : `<td><span class="pill p-red">Non connecté</span><span class="sub">${act} / 30 j</span></td>`;
-        stat = '<td><span class="pill p-green">Installé</span></td>'; inst = `<td class="num">${dt(aff - int(1, 4))}</td>`;
-        if (st === 'off') bg = ' style="background: #FEF2F2"';
-      }
-      rows.push(`<tr${bg}><td style="font-weight: 600">${client}<span class="sub">${n.r}</span></td><td>${type}<span class="sub num">${imei}</span></td>${pack}<td class="num">${dt(aff)}</td>${last}${conn}${stat}${simC}<td class="num">${dt(aff)}</td>${inst}</tr>`);
-    }
-  }));
-  for (let k = 0; k < 86; k++) rows.push(`<tr><td style="font-weight: 600">Tunav_Stock<span class="sub">Tunav</span></td><td>${pick(STOCK)[0]}<span class="sub num">STK-2026-${String(stk++).padStart(3, '0')}</span></td><td>—</td><td>—</td><td>—</td><td>—</td><td><span class="pill p-gray">Stock · ${int(5, 400)} j</span></td><td class="num">${sim()}<span class="sub">Aucune offre</span></td><td>—</td><td>—</td></tr>`);
-  for (const [owner, code] of [['MyCom', 'MYC'], ['FleetPro Sfax', 'FPS'], ['NavSud', 'NAV']]) {
-    for (let i = 1; i <= EQUIPMENT_STOCK[owner]; i++) {
-      rows.push(`<tr><td>Stock ${owner}<span class="sub">${owner}</span></td><td>${pick(STOCK)[0]}<span class="sub num">STK-${code}-${String(i).padStart(3, '0')}</span></td><td>—</td><td>—</td><td>—</td><td>—</td><td><span class="pill p-gray">Stock · ${int(5, 400)} j</span></td><td>—</td><td>—</td><td>—</td></tr>`);
-    }
-  }
-  const tb = $('#eq-list tbody'); tb.insertAdjacentHTML('beforeend', rows.join(''));
-  // Le revendeur accède à ses clients et à son propre stock.
-  if (FA_VIEW) [...tb.rows].forEach(tr => { if ((tr.cells[0].querySelector('.sub')?.textContent || '').trim() !== FA_VIEW) tr.remove(); });
-  // tri : Tunav, puis chaque revendeur ; par client ; connecté → non connecté → non installé ; le stock à la fin
-  const key = tr => { const td = tr.querySelectorAll('td'), stat = td[6].textContent, conn = td[5].textContent;
-    const stock = stat.startsWith('Stock'), r = (td[0].querySelector('.sub')?.textContent || '').trim();
-    return [stock ? 9 : RES.indexOf(r), stock ? '' : td[0].childNodes[0].textContent.trim(), stock ? 3 : stat.includes('Non installé') ? 2 : conn.startsWith('Connecté') ? 0 : 1]; };
-  [...tb.rows].map(tr => [key(tr), tr]).sort((a, b) => a[0][0] - b[0][0] || a[0][1].localeCompare(b[0][1], 'fr') || a[0][2] - b[0][2]).forEach(([, tr]) => tb.appendChild(tr));
-})();
+const COLORS = {blue:'p-blue',indigo:'p-indigo',amber:'p-amber',emerald:'p-green',slate:'p-gray'};
+const EQ = source.map(e => {
+  const stock = e.client.endsWith('_Stock');
+  const last = e.lastCommunication ? new Date(e.lastCommunication) : null;
+  const age = last ? Math.max(0, (opts.data.now-last)/3600000) : null;
+  const st = stock ? 'stock' : !e.isInstalled ? 'wait' : age != null && age <= opts.data.connectionHours ? 'on' : 'off';
+  const pack = FA_VIEW ? undefined : packNames.get(e.packId);
+  const sim = sims.get(e.id);
+  return {
+    st, client:e.client, reseller:e.reseller, type:e.equipmentType ?? e.type, imei:e.serial,
+    pack:pack?.name ?? '',
+    packHtml:pack ? `<span class="pill ${COLORS[pack.color] ?? 'p-gray'}">${esc(pack.name)}</span>` : stock ? '—' : 'Aucun pack',
+    aff:parseDate(e.assignedAt || (!stock ? e.contractDate : null)), last, ago:age == null ? null : Math.floor(age/24),
+    act:e.daysConnected30 ?? null, sim:sim?.phoneNumber || e.sim, simOffer:simOffers.get(sim?.offerId) ?? '—',
+    sale:stock ? '—' : fmtD(parseDate(e.contractDate)), install:fmtD(parseDate(e.installDate || e.firstSendDate))
+  };
+}).sort((a,b)=>(a.st==='stock')-(b.st==='stock') || RES.indexOf(a.reseller)-RES.indexOf(b.reseller)
+  || a.client.localeCompare(b.client,'fr') || ORDER.indexOf(a.st)-ORDER.indexOf(b.st));
 
-const EQ = $$('#eq-list tbody tr').map((tr, i) => {
-  const td = tr.querySelectorAll('td');
-  const main = n => (td[n].childNodes[0]?.textContent || '').trim(), sub = n => (td[n].querySelector('.sub')?.textContent || '').trim();
-  const statut = td[6].textContent.trim(), conn = td[5].textContent.trim();
-  const st = statut.startsWith('Stock') ? 'stock' : statut === 'Non installé' ? 'wait' : conn.startsWith('Connecté') ? 'on' : 'off';
-  const ago = /(\d+)\s*j/.exec(sub(4)), act = /(\d+)\s*\/\s*30/.exec(sub(5));
-  return { i, tr, st, client: main(0), reseller: sub(0), type: main(1), imei: sub(1),
-    pack: td[2].textContent.trim().replace(/^—$/, ''), packHtml: td[2].querySelector('.pill')?.outerHTML || `<span style="color:#475569">${st==='stock' ? '—' : 'Aucun pack'}</span>`,
-    aff: parseD(main(3)), last: parseD(main(4)), ago: ago ? +ago[1] : null, act: act ? +act[1] : null,
-    sim: main(7), simOffer: sub(7), sale: td[8].textContent.trim(), install: td[9].textContent.trim() };
-});
+const tbody = $('#eq-list tbody');
+tbody.innerHTML = EQ.map(e => `<tr>
+  <td><strong>${esc(e.client)}</strong><span class="sub">${esc(e.reseller)}</span></td>
+  <td>${esc(e.type)}<span class="sub num">${esc(e.imei)}</span></td>
+  <td>${e.packHtml}</td>
+  <td class="num">${fmtD(e.aff)}</td>
+  <td class="num">${fmtD(e.last)}${e.ago == null ? '' : `<span class="sub">il y a ${e.ago} j</span>`}</td>
+  <td>${e.st==='on'||e.st==='off' ? `${stHtml(e.st)}${e.act == null ? '' : `<span class="sub">${e.act} / 30 j</span>`}` : '—'}</td>
+  <td>${e.st==='on'||e.st==='off' ? 'Installé' : stHtml(e.st)}</td>
+  <td class="num">${esc(e.sim || '—')}<span class="sub">${esc(e.simOffer)}</span></td>
+  <td class="num">${e.sale}</td><td class="num">${e.install}</td>
+</tr>`).join('');
+EQ.forEach((e,i)=>{ e.i=i; e.tr=tbody.rows[i]; });
 const isClient = e => e.st !== 'stock', isInst = e => e.st === 'on' || e.st === 'off';
 // les 4 états lus par l'utilisateur : installé / non installé (sur les vendus), connecté / non connecté (sur les installés)
 const KS = {
@@ -407,7 +375,7 @@ $$('#eq-list tbody tr').forEach((tr, i) => tr.onclick = () => openEq(EQ[i]));
 
 /* ===================== Filtres de la liste (le tableau n'est pas modifié, seules les lignes sont masquées) ===================== */
 $('#fOwner').innerHTML = '<option>Tous les clients</option>' + RES.map(r => `<optgroup label="${resName(r)}">${[...new Set(EQ.filter(e => e.reseller === r && isClient(e)).map(e => e.client))].sort((a, b) => a.localeCompare(b, 'fr')).map(c => `<option>${esc(c)}</option>`).join('')}</optgroup>`).join('') + `<optgroup label="Stock">${RES.map(r => `<option>Stock ${esc(r)}</option>`).join('')}</optgroup>`;
-{ const t = stat(EQ), n = by(); $('#eqSub').textContent = `${EQ.length} équipements · ${t.on} connectés · ${t.off} non connectés · ${t.wait} non installés · ${n.stock} en stock — ${FA_VIEW ? `clients de ${FA_VIEW}` : 'Tunav en premier, puis MyCom, FleetPro Sfax et NavSud'}`; }
+{ const t = stat(EQ), n = by(); $('#eqSub').textContent = `${EQ.length} équipements · ${t.on} connectés · ${t.off} non connectés · ${t.wait} non installés · ${n.stock} en stock — ${FA_VIEW ? `clients de ${FA_VIEW}` : 'Réseau Tunav et revendeurs'}`; }
 if (FA_VIEW) $('#pSub').textContent = `Boîtiers GPS de vos clients (${FA_VIEW}) : installés ou non, connectés ou non, quoi faire.`;
 const DEFAULT_PAGE_SIZE = 25;
 let ETAT = 'all', limit = DEFAULT_PAGE_SIZE, alertFilter = '';
@@ -427,6 +395,11 @@ function renderTabs(l){
   $$('#eqTabs [data-et]').forEach(b => b.onclick = () => { ETAT = b.dataset.et; applyFilters(); });
 }
 const FI = $$('#eq-filters input, #eq-filters select');   // recherche, type, revendeur, client, statut, pack, connexion
+const options = values => values.map(value=>`<option>${esc(value)}</option>`).join('');
+FI[1].innerHTML = options(['Tous les types', ...[...new Set(EQ.map(e=>e.type))].sort()]);
+FI[2].innerHTML = options(['Tous', ...RES]);
+FI[5].innerHTML = options(['Tous les packs', ...[...packNames.values()].map(pack=>pack.name), 'Aucun pack']);
+FI[6].options[1].textContent = `Connecté (≤ ${opts.data.connectionHours} h)`;
 const DEF = FI.map(f => f.value);
 const ALERT_FILTERS = {
   direct: { label:'Sans données depuis plus de 24 h · alertes des 7 derniers jours', test:e => isInst(e) && e.ago > DECO_D && e.ago <= DECO_D + 7 },
@@ -476,7 +449,8 @@ if (routeTab === 'installe') FI[4].value = 'Installé';
 const routeAlert = routeFilters.get('alerte');
 if (Object.hasOwn(ALERT_FILTERS, routeAlert)) alertFilter = routeAlert;
 for (const [key, index] of [['q', 0], ['type', 1], ['revendeur', 2], ['proprietaire', 3], ['pack', 5]]) {
-  const value = routeFilters.get(key);
+  const requested = routeFilters.get(key);
+  const value = key === 'pack' ? packNames.get(Number(requested))?.name ?? requested : requested;
   if (!value || (key === 'revendeur' && FA_VIEW)) continue;
   const field = FI[index];
   if (key === 'q') field.value = value;

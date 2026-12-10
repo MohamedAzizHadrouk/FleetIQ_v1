@@ -33,7 +33,7 @@ export const EQUIPMENT_TYPES: EquipmentType[] = [
 
 export type Pack = {
   id: number;
-  name: 'FleetIQ Secure' | 'FleetIQ Pro' | 'FleetIQ Mechanic' | 'FleetIQ Vision';
+  name: string;
   description: string;
   color: 'blue' | 'indigo' | 'amber' | 'emerald' | 'slate';
   vehicleLimit: number;

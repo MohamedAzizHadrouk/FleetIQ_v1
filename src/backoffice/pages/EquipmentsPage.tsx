@@ -132,6 +132,12 @@ export function EquipmentsPage() {
   const simOfferById = useMemo(() => new Map(simOffers.map((o) => [o.id, o])), [simOffers]);
   const isTunavUser = currentUserRole === 'Tunav';
   const isResellerUser = currentUserRole === 'Revendeur';
+  type EquipmentMountOptions = NonNullable<Parameters<typeof mountEquipmentsMaquette>[1]>;
+  const mountEquipments = useCallback((root: HTMLElement, options: EquipmentMountOptions) =>
+    mountEquipmentsMaquette(root, {
+      ...options,
+      data: { equipments, packs, simCards, simOffers, now: new Date(), connectionHours: disconnectThresholdHours }
+    }), [equipments, packs, simCards, simOffers, disconnectThresholdHours]);
 
   const buildSimCreateContext = (clientName: string, reseller: string): SimCreateContext => ({
     clientName,
@@ -719,8 +725,8 @@ export function EquipmentsPage() {
       <MaquettePage
         slug="equipments"
         markup={equipmentsMarkup}
-        mount={mountEquipmentsMaquette}
-        view={isResellerUser ? 'MyCom' : ''}
+        mount={mountEquipments}
+        view={isResellerUser ? currentUserName : ''}
         role={role === 'responsable_sav' ? 'RespSAV' : role === 'technicien_sav' ? 'TechSAV' : ''}
         actions={undefined}
       />

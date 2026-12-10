@@ -106,14 +106,13 @@ export function PackBadge({ name }: { name: string }) {
   );
 }
 
-/** Pack(s) d’un client direct Tunav : le premier en badge, les suivants en « +n » (liste en info-bulle). */
+/** Toutes les affectations d’un client direct Tunav. */
 export function PackCell({ info }: { info: ClientInfo }) {
   if (!hasPacks(info)) return <span className="text-text-muted" title="Les packs concernent uniquement les clients directs Tunav">—</span>;
   if (!info.packs.length) return <span className="text-mention text-text-muted">Sans pack</span>;
   return (
-    <span className="inline-flex max-w-full items-center gap-1.5" title={info.packs.map((p) => `${p.name} · ${p.equipments} équip.`).join('\n')}>
-      <PackBadge name={info.packs[0].name} />
-      {info.packs.length > 1 && <span className="text-mention font-medium text-text-muted">+{info.packs.length - 1}</span>}
+        <span className="inline-flex max-w-full flex-wrap items-center gap-1.5" title={info.packs.map((p) => `${p.name} · ${p.equipments} équip.`).join('\n')}>
+      {info.packs.map((pack) => <PackBadge key={pack.packId} name={pack.name} />)}
     </span>
   );
 }

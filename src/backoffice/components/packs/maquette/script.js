@@ -4,7 +4,15 @@
  * Script de la maquette validée Packs-v3.html (FleetAdmin-maquettes v3), généré par scripts/port-maquette.py.
  * Même données, mêmes calculs, mêmes fenêtres que la maquette ; monté par la page React du back-office.
  */
+import { getBackofficePermissions } from '../../../utils/backofficePermissions';
+import { FEATURE_CATALOG } from '../../../utils/packFeatureCatalog';
+import { EQUIPMENT_TYPES } from '../../../state/mock/types';
+import { isTunavPackClient, packSales, resolveEquipmentPack } from '../../../state/mock/clientPacks';
+import { validatePaymentExpiry } from '../../../utils/clientPayment';
+
 export function mount(__root, opts = {}) {
+  const permissions = getBackofficePermissions(opts.role)?.subscriptions;
+  const canManagePacks = permissions?.canCreateEdit ?? false;
   const __listeners = [];
   // écouteurs et minuteries actifs seulement tant que la page est affichée, retirés quand on la quitte
   const __on = (type, fn, capture) => {
@@ -33,58 +41,19 @@ export function mount(__root, opts = {}) {
     reload: () => {}
   };
 
-/* ===================== Référentiel des fonctionnalités (captures « Modifier un pack ») ===================== */
-const CRUD = o => [`Créer un ${o}`,`Consulter et modifier un ${o}`,`Supprimer un ${o}`,`Afficher le nombre total des ${o}s`,`Exporter la liste des ${o}s`];
-const TREE = [
- {n:'Suivie', c:[
-   {n:'Suivi > Flotte', c:['Tri dynamique des véhicules','Visualisation cartographique et centrage','Indicateurs de maintenance']},
-   {n:'Suivi > Citerne', c:['Visualisation des données citerne']},
-   {n:'Suivi > UI Temps réel', c:['Fenêtre de suivi en temps réel']},
-   {n:'Trajet', c:[{n:'Trajet > Trajectoire', c:['Trajectoire']},{n:'Trajet > Stop circulation', c:['Stop circulation']}]},
-   {n:'Gestion des Cmd à distance', c:[{n:'Suivi des cmd envoyés', c:['Suivi d’état des cmd']}]},
-   {n:'Menu click droit', c:['Shortcuts click droit','Menu click droit']},
- ]},
- {n:'Parc', c:[
-   {n:'Exploitation du parc > Gestion des Chauffeurs', c:CRUD('chauffeur')},
-   {n:'Exploitation du parc > Gestion des Clients', c:CRUD('client')},
-   {n:'Gestion des Véhicules', c:CRUD('véhicule')},
- ]},
- {n:'Alerte', c:[
-   {n:'Sécurité & Protection des Actifs', c:['Remorquage','Batterie gps faible/débranché','Système d’alarme actif','Etat porte arrière (camion)','GNSS signal Lost']},
-   {n:'Sécurité du Conducteur & Urgences', c:['SOS','Collision','Qualité de conduite','Dépassement de vitesse']},
-   {n:'État Mécanique & Maintenance', c:['DTC (Diagnostic Trouble Codes)','Batterie véhicule faible','Pression des pneus faible','Niveau de carburant faible']},
-   {n:'Geofencing', c:['Entrée/Sortie de Zone','Déviation d’Itinéraire','Arrivée sur Site Client','Alerte de Proximité']},
-   {n:'Paramétrage des Alertes', c:['Définition des Seuils','Ciblage et Assignation','Gestion des Destinataires et des Canaux']},
- ]},
- {n:'Rapport', c:[
-   {n:'Rapports de Suivi des Véhicules', c:[
-     {n:'Rapport Détaillé', c:['Consultation du rapport détaillé','Filtrage avancé du rapport','Export du rapport détaillé']},
-     {n:'Rapport des Trajets', c:['Liste des trajets effectués','Détail d’un trajet','Rapport mensuel des trajets','Export des trajets']},
-     {n:'Rapport de Vitesse', c:['Visualisation des données de vitesse','Rapport des excès de vitesse','Classement des infractions de vitesse','Alerte et notification d’excès']},
-   ]},
- ]},
- {n:'Dashboard', c:[
-   {n:'Etat de parc (Opérationnel)', c:['Statut de la Flotte','Filtres Rapides','Flux d’Alertes en Direct']},
-   {n:'Éco-Conduite (Comportement)', c:['Score de Conduite','Classement (Leaderboard)','Analyse du Ralenti']},
-   {n:'Exécutif (Résumé)', c:['Kpis de Performance','Tendance Hebdomadaire/Mensuelle']},
- ]},
- {n:'Administration', c:[
-   {n:'Gestion des comptes', c:['Lister et rechercher les comptes','Créer un compte utilisateur','Modifier un compte (droits + périmètre)','Réinitialiser le mot de passe / Supprimer un compte']},
-   {n:'Gestion des départements & affectations', c:['Visualiser l’arborescence des départements','Rechercher un département dans l’arbre','Ajouter / modifier un département','Supprimer un département avec option de transfert']},
- ]},
-];
-// normalise : chaque nœud reçoit un id ; chaque feuille un id f1…f72 + son module
-const LEAVES = []; let nid = 0;
-(function norm(nodes, mod, path){
-  nodes.forEach((x,i)=>{
-    if (typeof x === 'string'){ const leaf = {id:'f'+(LEAVES.length+1), n:x, mod, path}; LEAVES.push(leaf); nodes[i] = leaf; }
-    else { x.id = 'g'+(++nid); norm(x.c, mod || x.n, mod ? [...path, x.n] : []); }
-  });
-})(TREE, null, []);
-const MODULES = TREE.map(m=>m.n);
+/* Catalogue et affectations partagés avec Gestion Clients et Équipements. */
+const data = opts.data ?? { clients: [], equipments: [], packs: [], offerChanges: [], now: new Date(), connectionHours: 168 };
+const LEAVES = [];
+const adaptFeatures = (nodes, module, path = []) => nodes.map(node => {
+  const feature = { id: node.id, n: node.label, mod: module ?? node.label, path };
+  if (node.children?.length) return { ...feature, c: adaptFeatures(node.children, feature.mod, module ? [...path, node.label] : path) };
+  LEAVES.push(feature);
+  return feature;
+});
+const TREE = adaptFeatures(FEATURE_CATALOG);
+const MODULES = TREE.map(m => m.n);
 const leafIds = node => node.c ? node.c.flatMap(leafIds) : [node.id];
-const byName = n => LEAVES.find(l=>l.n===n).id;
-const EQ_TYPES = ['ETX','MiniTrace','MedWatch','ETBLE','ET8','ET6','EasyCAN','ET8+CAN','ET6+CAN','Dashcam'];
+const EQ_TYPES = EQUIPMENT_TYPES;
 const COLORS = {
   blue:   {fg:'#1d4ed8', bg:'#dbeafe', solid:'#3b82f6'},
   indigo: {fg:'#4338ca', bg:'#e0e7ff', solid:'#6366f1'},
@@ -92,81 +61,30 @@ const COLORS = {
   emerald:{fg:'#047857', bg:'#d1fae5', solid:'#10b981'},
   slate:  {fg:'#334155', bg:'#e2e8f0', solid:'#64748b'},
 };
-
-/* ===================== Packs (captures) ===================== */
-const PACKS = [
-  {id:1, name:'FleetIQ Secure', desc:'Pack orienté sécurité et alertes.', color:'blue',
-   types:new Set(['ETX','ETBLE','Dashcam']),
-   features:new Set(['Remorquage','SOS','Entrée/Sortie de Zone','Gestion des Destinataires et des Canaux'].map(byName))},
-  {id:2, name:'FleetIQ Pro', desc:'Pack standard avec suivi et rapports essentiels.', color:'indigo',
-   types:new Set(EQ_TYPES),
-   features:new Set(['Tri dynamique des véhicules','Visualisation cartographique et centrage','Trajectoire','Consultation du rapport détaillé'].map(byName))},
-  {id:3, name:'FleetIQ Mechanic', desc:'Pack orienté maintenance et parc.', color:'amber',
-   types:new Set(EQ_TYPES),
-   features:new Set(['Consulter et modifier un véhicule','Afficher le nombre total des véhicules','DTC (Diagnostic Trouble Codes)','Pression des pneus faible'].map(byName))},
-  {id:4, name:'FleetIQ Vision', desc:'Pack premium avec dashboard exécutif.', color:'emerald',
-   types:new Set(EQ_TYPES),
-   features:new Set(['Statut de la Flotte','Kpis de Performance','Tendance Hebdomadaire/Mensuelle'].map(byName))},
-];
-
-/* ===================== Clients (fictifs) ===================== */
-// Les données fictives ont été écrites pour le 21/10/2026 ; à l'ouverture, elles sont recalées sur la date du jour
-const DATA_DATE = new Date('2026-10-21T12:00:00');
-let TODAY = new Date(); TODAY.setHours(12,0,0,0);
+const PACKS = data.packs.map(pack => ({
+  id: pack.id, name: pack.name, desc: pack.description, color: pack.color, vehicleLimit: pack.vehicleLimit,
+  isActive: pack.isActive, types: new Set(pack.supportedEquipments), features: new Set(pack.features)
+}));
+const packsById = new Map(PACKS.map(pack => [pack.id, pack]));
+const directClients = data.clients.filter(isTunavPackClient);
+const equipmentByClient = new Map();
+for (const equipment of data.equipments) {
+  const list = equipmentByClient.get(equipment.client) ?? [];
+  list.push([equipment.serial, equipment.equipmentType ?? equipment.type, equipment.assignedAt, equipment.lastCommunication, equipment.packId]);
+  equipmentByClient.set(equipment.client, list);
+}
+const ALL_CLIENTS = directClients.map(client => ({
+  id: client.id, name: client.name, mail: client.email, own: client.reseller, rev: false,
+  exp: client.expiry, blocked: client.status === 'Blocked',
+  packs: client.packs.filter(assignment => packsById.has(assignment.packId))
+    .map(assignment => [assignment.packId, assignment.assignedAt, assignment.expiresAt]),
+  eq: equipmentByClient.get(client.name) ?? []
+}));
+const OWNERS = [{ name: 'Tunav', col: '#64748B', direct: true }];
+let TODAY = new Date(data.now); TODAY.setHours(12,0,0,0);
 const REAL_TODAY = new Date(TODAY);
-const ON = '2026-10-21T08:00';            // position récente = connecté
-// eq : [type, dateAffectation, dernièrePosition | null (jamais connecté)]
-let SER = 863719061234500;
-const ALL_CLIENTS = [
-  {id:12, name:'Distribution Nord',     mail:'info@dist-nord.fr',        packs:[[2,'2025-12-10']], blocked:true,  exp:'2026-09-30', eq:[['ET8','2025-12-10',null]]},
-  {id:14, name:'Fret International',    mail:'contact@fret-intl.tn',     packs:[[1,'2026-02-01']], blocked:false, exp:'2026-10-28', eq:[['ETX','2026-02-01',ON],['MedWatch','2026-06-15','2026-10-02T17:05']]},
-  {id:15, name:'Livraison Rapide',      mail:'contact@livraison-rapide.tn', packs:[[2,'2026-02-10']], blocked:true,  exp:'2026-08-15', eq:[['ET6','2026-02-10','2026-08-14T10:00']]},
-  {id:16, name:'Logistique Sud',        mail:'admin@logsud.tn',          packs:[[2,'2026-03-20']], blocked:false, exp:'2027-03-31', eq:[['ET6','2026-03-20',ON]]},
-  {id:17, name:'MyCom',                 mail:'admin@mycom.tn',           packs:[[1,'2026-01-12'],[2,'2026-05-03']], blocked:false, exp:'2026-12-31', eq:[['ETX','2026-01-12',ON],['ETBLE','2026-01-12',ON],['ET8','2026-05-03',ON]]},
-  {id:18, name:'Société Médicale ABC',  mail:'contact@medicale-abc.fr',  packs:[[3,'2025-03-01']], blocked:false, exp:'2026-12-05', eq:[['MedWatch','2025-03-01',ON],['MedWatch','2025-03-01','2026-07-28T11:45']]},
-  {id:19, name:'Agri Transport Béja',   mail:'contact@agri-beja.tn',     packs:[[4,'2026-10-01']], blocked:false, exp:'2027-09-30', eq:[['EasyCAN','2026-10-01',ON],['EasyCAN','2026-10-01',ON],['EasyCAN','2026-10-01',ON]]},
-  {id:20, name:'Transport Sahel',       mail:'contact@tsahel.tn',        packs:[[1,'2026-08-25']], blocked:false, exp:'2026-11-08', eq:[['ET8','2026-08-25',null],['ET8','2026-08-25',null]]},
-  {id:21, name:'BTP Carthage',          mail:'parc@btp-carthage.tn',     packs:[[2,'2026-04-11'],[3,'2026-10-06']], blocked:false, exp:'2027-02-28', eq:[['ET8+CAN','2026-04-11',ON],['ET8+CAN','2026-04-11',ON]]},
-  {id:22, name:'Transport Express',     mail:'contact@texpress.fr',      packs:[[2,'2025-11-15'],[3,'2026-09-10']], blocked:false, exp:'2026-10-29', eq:[['ET6','2025-11-15',ON],['ET6+CAN','2026-09-10',ON],['ETX','2025-11-15','2026-09-30T10:00']]},
-  {id:23, name:'Transport Urbain Tunis',mail:'admin@tut.tn',             packs:[[1,'2025-06-30']], blocked:false, exp:'2027-06-30', eq:[['ETX','2025-06-30',ON],['ETX','2025-06-30',ON],['ETX','2025-06-30',ON],['Dashcam','2025-07-15',ON]]},
-  {id:24, name:'Cimenterie du Nord',    mail:'flotte@cimnord.tn',        packs:[[3,'2026-10-14']], blocked:false, exp:'2027-10-14', eq:[['ET6+CAN','2026-10-14',ON],['ET6+CAN','2026-10-14',ON],['ET6+CAN','2026-10-14',null]]},
-  {id:25, name:'Pharma Distribution',   mail:'logistique@pharmadist.tn', packs:[[4,'2026-07-20']], blocked:false, exp:'2026-11-30', eq:[['ET8','2026-07-20',ON],['ET8','2026-07-20',ON],['Dashcam','2026-07-20','2026-10-11T09:00']]},
-  {id:26, name:'Bus Côtier',            mail:'exploitation@buscotier.tn',packs:[[1,'2026-09-18']], blocked:false, exp:'2027-09-18', eq:[['Dashcam','2026-09-18',ON],['Dashcam','2026-09-18',ON],['ETBLE','2026-09-18',ON]]},
-  {id:27, name:'Location Auto Plus',    mail:'contact@locauto.tn',       packs:[[2,'2026-10-09']], blocked:false, exp:'2027-10-09', eq:[['ETX','2026-10-09',ON],['ETX','2026-10-09',ON],['MiniTrace','2026-10-09',ON]]},
-  {id:28, name:'Frigo Express',         mail:'contact@frigo-express.tn', packs:[[3,'2026-06-02']], blocked:false, exp:'2026-10-25', eq:[['EasyCAN','2026-06-02',ON],['EasyCAN','2026-06-02','2026-10-08T14:00']]},
-  {id:29, name:'Taxi Sfax',             mail:'admin@taxisfax.tn',        packs:[[2,'2026-09-25']], blocked:false, exp:'2027-03-25', eq:[['MiniTrace','2026-09-25','2026-10-01T08:00'],['MiniTrace','2026-09-25',null]]},
-  {id:30, name:'Sotra Bâtiment',        mail:'parc@sotra.tn',            packs:[[4,'2025-10-20']], blocked:false, exp:'2026-12-20', eq:[['ET8+CAN','2025-10-20',ON],['ET8+CAN','2025-10-20',ON]]},
-];
-ALL_CLIENTS.forEach(c=>c.eq.forEach(e=>e.unshift(String(++SER))));   // [serial, type, dateAff, lastPos]
-// Réseau : Tunav (clients directs) puis les revendeurs ; MyCom est aussi un client de Tunav (compte revendeur)
-const OWNERS = [
-  {name:'Tunav',         col:'#64748B', direct:true},
-  {name:'MyCom',         col:'#2563eb'},
-  {name:'Comafrique',    col:'#d97706'},
-  {name:'Côte d’Ivoire', col:'#059669'},
-  {name:'Mali',          col:'#db2777'},
-  {name:'Sénégal',       col:'#7c3aed'},
-  {name:'Cameroun',      col:'#0891b2'},
-  {name:'Burkina Faso',  col:'#65a30d'},
-];
-const OWN_OF = {15:'MyCom', 16:'MyCom', 20:'MyCom', 24:'MyCom', 22:'Comafrique', 25:'Comafrique', 26:'Côte d’Ivoire', 27:'Mali', 28:'Sénégal', 29:'Cameroun', 30:'Burkina Faso'};
-ALL_CLIENTS.forEach(c=>{ c.own = OWN_OF[c.id] || 'Tunav'; c.rev = c.id===17; });
-// VIEW : '' = super admin Tunav, sinon nom du revendeur connecté (il ne voit que ses clients)
 let VIEW = '', CLIENTS = ALL_CLIENTS;
-// Affectations remplacées (lignes plus anciennes de PackCustomerAssignment)
-const HIST = [
-  {c:22, p:1, d:'2025-06-01'}, {c:25, p:2, d:'2025-12-01'}, {c:29, p:1, d:'2025-09-12'},
-  {c:12, p:1, d:'2025-10-05'}, {c:26, p:2, d:'2025-10-28'}, {c:16, p:1, d:'2025-11-20'},
-  {c:28, p:2, d:'2026-01-15'}, {c:19, p:2, d:'2026-02-18'}, {c:24, p:2, d:'2026-05-06'},
-];
-// Recalage : toutes les dates des données sont décalées du nombre de jours entre le 21/10/2026 et aujourd'hui
-const SHIFT = Math.round((new Date(TODAY).setHours(0,0,0,0) - new Date(DATA_DATE).setHours(0,0,0,0)) / 864e5);
-const shiftD = s => { if (!s || !SHIFT) return s;
-  const d = new Date(s.length===10 ? s+'T12:00:00' : s); d.setDate(d.getDate()+SHIFT);
-  const day = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-  return s.length===10 ? day : day + s.slice(10); };
-ALL_CLIENTS.forEach(c=>{ c.exp = shiftD(c.exp); c.packs.forEach(x=>x[1] = shiftD(x[1])); c.eq.forEach(e=>{ e[2] = shiftD(e[2]); e[3] = shiftD(e[3]); }); });
-HIST.forEach(h=>h.d = shiftD(h.d));
+const HIST = packSales(directClients, data.offerChanges).map(({clientId, packId, date}) => ({c:clientId,p:packId,d:date}));
 
 /* ===================== Helpers ===================== */
 const $ = s => document.querySelector(s);
@@ -181,9 +99,9 @@ const pct = (a,b) => b ? Math.round(a*100/b) : 0;
 const packOf = id => PACKS.find(p=>p.id===id);
 const MOIS = ['janv.','févr.','mars','avr.','mai','juin','juil.','août','sept.','oct.','nov.','déc.'];
 const esc = s => String(s).replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
-const badge = p => { const k = COLORS[p.color]; return `<span class="pk" style="background:${k.bg};color:${k.fg}">${esc(p.name)}</span>`; };
+const badge = p => { if (!p) return '—'; const k = COLORS[p.color] ?? COLORS.slate; return `<span class="pk" style="background:${k.bg};color:${k.fg}">${esc(p.name)}</span>`; };
 
-const P = { renew:60, crit:10, hours:24, minConn:60 };
+const P = { renew:60, crit:10, hours:data.connectionHours, minConn:60 };
 // Blocage 30 j après la date d'expiration (même règle que Gestion Clients)
 const GRACE = 30;
 const isActive = c => !c.blocked && (!c.exp || daysUntil(c.exp) >= -GRACE);
@@ -192,16 +110,36 @@ const inDirectScope = c => Boolean(VIEW) || c.own==='Tunav';
 const holders = p => CLIENTS.filter(c=>inDirectScope(c) && c.packs.some(x=>x[0]===p.id));
 const supported = c => new Set(c.packs.flatMap(([id])=>[...packOf(id).types]));
 const incoherent = c => c.packs.length ? c.eq.filter(e=>!supported(c).has(e[1])) : [];
-const ASSIGN = () => [...CLIENTS.filter(inDirectScope).flatMap(c=>c.packs.map(([p,d])=>({c:c.id,p,d}))), ...HIST.filter(h=>CLIENTS.some(c=>c.id===h.c && inDirectScope(c)))];
-// pack d'un équipement : celui affecté le même jour, sinon le premier pack du client qui couvre son type
-const eqPack = (c, e) => (c.packs.find(([,d])=>d===e[2]) || c.packs.find(([p])=>packOf(p).types.has(e[1])) || c.packs[0] || [])[0];
+const ASSIGN = () => {
+  const ids = new Set(CLIENTS.filter(inDirectScope).map(c=>c.id));
+  const sales = [...CLIENTS.filter(inDirectScope).flatMap(c=>c.packs.map(([p,d])=>({c:c.id,p,d}))), ...HIST.filter(h=>ids.has(h.c))];
+  return [...new Map(sales.filter(s=>s.d).map(s=>[`${s.c}:${s.p}:${s.d}`,s])).values()];
+};
+const eqPack = (c, e) => e[4];
+const refreshEquipmentPacks = () => {
+  const byId = new Map(PACKS.map(p => [p.id, { id:p.id, supportedEquipments:[...p.types] }]));
+  for (const c of ALL_CLIENTS) {
+    const assignments = { packs:c.packs.map(([packId])=>({packId})) };
+    for (const e of c.eq) e[4] = resolveEquipmentPack({client:c.name, equipmentType:e[1], packId:e[4]}, assignments, byId);
+  }
+};
 const packEq = p => CLIENTS.filter(inDirectScope).flatMap(c=>c.eq.filter(e=>eqPack(c,e)===p.id));
 const packEqOf = (c, id) => c.eq.filter(e=>eqPack(c,e)===id);
 const ownTag = c => VIEW ? '' : ` <small class="note">${c.own==='Tunav' ? 'Tunav' : `via ${esc(c.own)}`}</small>`;
 const renewalWindow = 30;
-const renewList = () => CLIENTS.filter(c=>inDirectScope(c) && c.packs.length && c.exp
-  && Math.abs(daysUntil(c.exp))<=renewalWindow)
-  .sort((a,b)=>a.exp.localeCompare(b.exp) || a.name.localeCompare(b.name, 'fr'));
+const renewalsInRange = (client, min, max) => client.packs.flatMap(([packId, , expiry])=>{
+  const date = expiry || client.exp;
+  const days = date ? daysUntil(date) : null;
+  return days != null && days>=min && days<=max ? [{packId,date,days}] : [];
+}).sort((a,b)=>a.days-b.days);
+const renewalDate = (c, min, max) => renewalsInRange(c,min,max)[0]?.date;
+const renewList = overdue => {
+  const [min,max] = overdue ? [-renewalWindow,-1] : [0,renewalWindow];
+  return CLIENTS.filter(inDirectScope).flatMap(client=>{
+    const deadlines = renewalsInRange(client,min,max);
+    return deadlines.length ? [{client,deadlines}] : [];
+  }).sort((a,b)=>a.deadlines[0].days-b.deadlines[0].days || a.client.name.localeCompare(b.client.name,'fr'));
+};
 
 /* ===================== Période ===================== */
 // Période : 7 jours, 30 jours, 3 mois (jusqu'à la date « Au », aujourd'hui par défaut) ou personnalisée (1 an max)
@@ -242,13 +180,14 @@ const deltaHtml = (n, prev) => {
 
 /* ===================== Alertes ===================== */
 const F = { alert:'', search:'', pack:'' };
-const critList = () => CLIENTS.filter(c=>isActive(c) && c.exp && daysUntil(c.exp)>=0 && daysUntil(c.exp)<=P.crit).sort((a,b)=>daysUntil(a.exp)-daysUntil(b.exp));
+const critList = () => CLIENTS.filter(c=>isActive(c) && renewalDate(c,0,P.crit))
+  .sort((a,b)=>renewalDate(a,0,P.crit).localeCompare(renewalDate(b,0,P.crit)));
 const ALERTS = [
   { id:'crit', ref:'A-10', cls:'crit', tag:['Critique','red'], title:()=>`Expire dans ${P.crit} j ou moins`,
-    test:c => isActive(c) && c.exp && daysUntil(c.exp)>=0 && daysUntil(c.exp)<=P.crit,
-    desc:l => l.length ? `valider le paiement avant J-0` : 'aucune échéance critique', unit:'client(s)', who:c=>`${c.name} (J-${daysUntil(c.exp)})` },
+    test:c => isActive(c) && !!renewalDate(c,0,P.crit),
+    desc:l => l.length ? `valider le paiement avant J-0` : 'aucune échéance critique', unit:'client(s)', who:c=>`${c.name} (J-${daysUntil(renewalDate(c,0,P.crit))})` },
   { id:'renew', ref:'A-11', cls:'warn', tag:['À anticiper','amber'], title:()=>`Expire dans ${P.crit+1} à ${P.renew} j`,
-    test:c => isActive(c) && c.exp && daysUntil(c.exp)>P.crit && daysUntil(c.exp)<=P.renew,
+    test:c => isActive(c) && !!renewalDate(c,P.crit+1,P.renew),
     desc:() => 'préparer le renouvellement', unit:'client(s)', who:c=>`${c.name} (J-${daysUntil(c.exp)})` },
   { id:'incoh', ref:'A-12', cls:'', tag:['Cohérence','red'], title:()=>'Équipement non couvert par le pack',
     test:c => incoherent(c).length>0, count:l=>l.reduce((n,c)=>n+incoherent(c).length,0),
@@ -279,12 +218,17 @@ const salesIn = (a,b) => ASSIGN().filter(x=>inR(x.d,a,b));
 function renderKpis(){
   $('#k2t').textContent = `Packs vendus (${RANGE.short})`;
   const cur = salesIn(RANGE.from,RANGE.to).length, prev = salesIn(RANGE.pf,RANGE.pt).length;
-  $('#k2').innerHTML = `${cur} ${deltaHtml(cur, prev)}`;
+  $('#k2').textContent = cur.toLocaleString('fr-FR');
+  $('#salesComparison').innerHTML = deltaHtml(cur, prev);
   const rk = rankRows().sort((a,b)=>b.clients-a.clients||b.eq-a.eq)[0];
-  $('#k3').innerHTML = rk ? `${badge(rk.p)} <small class="of">${rk.clients} clients</small>` : '—';
-  const renewal = renewList(), late = renewal.filter(c=>daysUntil(c.exp)<0).length;
-  $('#renewValue').innerHTML = `${renewal.length - late} <small class="of">clients</small>`;
-  $('#renewExpired').textContent = late ? `+ ${late} déjà expiré(s)` : 'Aucun pack récemment expiré';
+  $('#k3').textContent = rk?.p.name ?? '—';
+  $('#favoriteClients').textContent = rk ? `${rk.clients.toLocaleString('fr-FR')} ${rk.clients===1?'client':'clients'}` : '';
+  const upcoming = renewList(false).length;
+  const overdue = renewList(true).length;
+  $('#renewValue').textContent = upcoming.toLocaleString('fr-FR');
+  $('#renewUnit').textContent = upcoming===1 ? 'client' : 'clients';
+  $('#overdueValue').textContent = overdue.toLocaleString('fr-FR');
+  $('#overdueUnit').textContent = overdue===1 ? 'client' : 'clients';
 }
 
 /* ---- Détail d'une carte (au clic) ---- */
@@ -307,18 +251,22 @@ function openDetail(kind){
     title = 'Pack le plus choisi';
     body = `<p class="dl">Classement par nombre de clients. Un client qui a deux packs compte dans les deux.</p>
       <ul class="dlist">${rows.map((r,i)=>li(`<span class="rk">${i+1}</span>${badge(r.p)}`, `${r.clients} clients · ${r.eq} équip.`)).join('')}</ul>`;
-  } else if (kind==='renew'){
-    const rows = renewList(), late = rows.filter(c=>daysUntil(c.exp)<0), soon = rows.filter(c=>daysUntil(c.exp)>=0);
-    const row = c => {
-      const days = daysUntil(c.exp);
-      const timing = days<0 ? `Expiré depuis ${-days} j` : days===0 ? 'Aujourd’hui' : `Dans ${days} j`;
-      return li(`${detailClientName(c)} ${c.packs.map(([id])=>badge(packOf(id))).join(' ')}`,
-        `${fmtD(c.exp)} <span class="ago ${days<=P.crit?'bad':'warn'}">${timing}</span>`);
-    };
-    title = 'Packs à renouveler · 30 j'; w = 620;
-    body = `<p class="dl">${VIEW ? `Clients de ${esc(VIEW)}` : 'Clients Tunav'} · ${late.length} expiré(s) depuis 30 jours ou moins.</p>
-      <h4 class="dh">Déjà expirés · ${late.length}</h4><ul class="dlist">${late.map(row).join('') || li('Aucun')}</ul>
-      <h4 class="dh">Dans les 30 prochains jours · ${soon.length}</h4><ul class="dlist">${soon.map(row).join('') || li('Aucun')}</ul>`;
+  } else if (kind==='renew' || kind==='overdue'){
+    const overdue = kind==='overdue';
+    const rows = renewList(overdue);
+    title = overdue ? 'Échéances dépassées' : 'Packs à renouveler · 30 j';
+    w = 620;
+    const period = overdue ? 'sur les 30 derniers jours' : 'dans les 30 prochains jours';
+    const row = ({client,deadlines}) => `<li class="pack-deadline">
+      <span class="pack-deadline-client">${detailClientName(client)}</span>
+      <ul class="pack-deadline-list">${deadlines.map(({packId,date,days})=>{
+        const timing = overdue ? `Retard de ${-days} j` : days===0 ? 'Aujourd’hui' : `Dans ${days} j`;
+        return `<li>${badge(packOf(packId))}<span class="pack-deadline-date">${fmtD(date)}
+          <span class="ago ${overdue?'bad':'warn'}">${timing}</span></span></li>`;
+      }).join('')}</ul>
+    </li>`;
+    body = `<p class="dl"><b>${rows.length} ${rows.length===1?'client':'clients'}</b> ${period}.</p>
+      <ul class="dlist">${rows.map(row).join('') || li(overdue ? 'Aucune échéance dépassée sur les 30 derniers jours.' : 'Aucun pack à renouveler dans les 30 prochains jours.')}</ul>`;
   } else return;
   modal(w, title, body, `<button class="btn primary" data-x>Fermer</button>`);
 }
@@ -447,7 +395,15 @@ function renderBell(){
   $$('[data-bi]').forEach(li=>li.onclick=()=>{ closeBell(); BELL[+li.dataset.bi].act(); });
 }
 function closeBell(){ $('#bpanel').classList.add('hidden'); }
-function focusAlert(id){ closeBell(); showTab('dash'); F.alert = id; renderAlerts(); renderClients(); $('#clist').scrollIntoView({behavior:'smooth',block:'start'}); }
+function focusAlert(id){
+  closeBell();
+  F.alert = id;
+  renderAlerts();
+  renderClients();
+  const assignments = $('#pack-assignments');
+  assignments.focus({preventScroll:true});
+  assignments.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});
+}
 
 function rankRows(){
   return PACKS.map(p=>{
@@ -459,12 +415,17 @@ function renderRank(){
   $('#rankTitle').textContent = VIEW ? `Classement des packs · clients de ${VIEW}` : 'Classement des packs · clients Tunav';
   const rows = rankRows().sort((a,b)=>b[sortKey]-a[sortKey] || b.clients-a.clients || b.eq-a.eq);
   const max = Math.max(1, ...rows.map(r=>r[sortKey]));
-  const th = (k,l,al='') => `<th class="sort${sortKey===k?' on':''}" data-sort="${k}" style="${al}">${l}</th>`;
-  $('#rank').innerHTML = `<thead><tr><th>#</th><th>Pack</th>${th('clients','Clients','text-align:right')}${th('eq','Équipements','text-align:right')}<th style="width:34%"></th></tr></thead><tbody>` +
+  const th = (k,l) => `<th scope="col" class="sort${sortKey===k?' on':''}" aria-sort="${sortKey===k?'descending':'none'}" style="text-align:right">
+    <button type="button" class="rank-sort" data-sort="${k}">${l}<span aria-hidden="true">${sortKey===k?' ↓':' ↕'}</span></button></th>`;
+  $('#rank').innerHTML = `<thead><tr><th scope="col">#</th><th scope="col">Pack</th>${th('clients','Clients')}${th('eq','Équipements')}<th scope="col" style="width:34%" aria-label="Barre de classement"></th></tr></thead><tbody>` +
     rows.map((r,i)=>`<tr class="rk-row${i===0?' first':''}" data-rk="${r.p.id}"><td class="pos">${i+1}</td><td>${badge(r.p)}</td>
       <td class="num">${r.clients ? rankDetailButton(r.p,'clients',r.clients) : '0'}</td><td class="num">${r.eq ? rankDetailButton(r.p,'equipements',r.eq) : '0'}</td>
       <td><div class="bar"><i style="width:${pct(r[sortKey],max)}%;background:${COLORS[r.p.color].solid}"></i></div></td></tr>`).join('') + '</tbody>';
-  $$('#rank [data-sort]').forEach(t=>t.onclick=()=>{ sortKey = t.dataset.sort; renderRank(); });
+  $$('#rank [data-sort]').forEach(button=>button.onclick=()=>{
+    sortKey = button.dataset.sort;
+    renderRank();
+    $(`#rank [data-sort="${sortKey}"]`)?.focus({preventScroll:true});
+  });
   $$('#rank [data-rank-detail]').forEach(button=>button.onclick=()=>{
     openRankDetail(+button.closest('tr').dataset.rk,button.dataset.rankDetail);
   });
@@ -530,11 +491,20 @@ function renderEvo(){
   const endM = new Date(RANGE.to.getFullYear(), RANGE.to.getMonth(), 1), fut = m => m > endM;
   if (!EVO_SEL || !months.some(m=>key(m)===EVO_SEL && !fut(m))) EVO_SEL = key(endM);
   $('#evo').innerHTML = data.map((r,i)=>{ const t = r.reduce((a,b)=>a+b,0), m = months[i];
-    return `<div class="c ec${key(m)===EVO_SEL?' sel':''}${fut(m)?' fut':''}" ${fut(m) ? '' : `data-em="${key(m)}"`} title="${MOIS[m.getMonth()]} ${m.getFullYear()} : ${fut(m) ? 'à venir' : `${t} pack(s) vendu(s) · cliquer pour le détail`}">
-      ${t?`<span class="lab" style="top:${100 - t/max*88 - 9}%">${t}</span>`:''}
-      <div class="stk" style="height:${t/max*88}%">${r.map((v,j)=>v?`<i style="height:${v/t*100}%;background:${COLORS[PACKS[j].color].solid}"></i>`:'').join('')}</div></div>`; }).join('');
+    const label = `${MOIS[m.getMonth()]} ${m.getFullYear()}`;
+    if (fut(m)) return '<div class="c fut" aria-hidden="true"></div>';
+    const selected = key(m) === EVO_SEL;
+    return `<button type="button" class="c ec pack-sales-month${selected?' sel':''}" data-em="${key(m)}" aria-pressed="${selected}"
+      aria-label="${label} : ${t} pack(s) vendu(s)" title="${label} : ${t} pack(s) vendu(s)">
+      ${t?`<span class="lab" aria-hidden="true" style="top:${100 - t/max*88 - 9}%">${t}</span>`:''}
+      <span class="stk" aria-hidden="true" style="height:${t/max*88}%">${r.map((v,j)=>v?`<i style="height:${v/t*100}%;background:${COLORS[PACKS[j].color].solid}"></i>`:'').join('')}</span></button>`;
+  }).join('');
   $('#evoX').innerHTML = months.map((m,i)=>`<span class="${key(m)===EVO_SEL?'sel':''}${fut(m)?' fut':''}">${MOIS[m.getMonth()].replace('.','')}${i===0?` ${String(m.getFullYear()).slice(2)}`:''}</span>`).join('');
-  $$('#evo [data-em]').forEach(c=>c.onclick=()=>{ EVO_SEL = c.dataset.em; renderEvo(); });
+  $$('#evo [data-em]').forEach(button=>button.onclick=()=>{
+    EVO_SEL = button.dataset.em;
+    renderEvo();
+    $(`#evo [data-em="${EVO_SEL}"]`)?.focus({preventScroll:true});
+  });
   renderEvoDet(months.find(m=>key(m)===EVO_SEL));
   legend('#evoLeg', 'evo', PACKS.map(p=>({k:p.id, l:esc(p.name), c:COLORS[p.color].solid})));
   $('#evoSub').innerHTML = `Janvier → décembre ${RANGE.to.getFullYear()}` + ` · cliquez sur un mois pour le détail`;
@@ -668,18 +638,17 @@ function pipeStatus(date){
 }
 
 function renewalEvents(clients, year){
-  return clients.flatMap(client=>{
-    const [expiryYear, month, day] = client.exp.split('-').map(Number);
-    if (year===expiryYear) return [{client, date:client.exp, status:pipeStatus(client.exp)}];
-    if (year>expiryYear || !client.packs.length) return [];
-
-    // Les packs sont annuels dans la maquette. Une échéance avant la dernière est
-    // simulée à partir de l'affectation connue et doit déjà être passée.
+  return clients.flatMap(client=>client.packs.flatMap(([packId, assignedAt, expiry])=>{
+    const deadline = expiry || client.exp;
+    if (!deadline) return [];
+    const [expiryYear, month, day] = deadline.split('-').map(Number);
+    if (year===expiryYear) return [{client, packId, date:deadline, status:pipeStatus(deadline)}];
+    if (year>expiryYear) return [];
+    // Les échéances passées restent simulées, séparément pour chaque affectation.
     const lastDay = new Date(year,month,0).getDate();
     const date = iso(new Date(year,month-1,Math.min(day,lastDay)));
-    const assignments = [...client.packs.map(([,d])=>d), ...HIST.filter(a=>a.c===client.id).map(a=>a.d)];
-    return assignments.some(d=>d<=date) && daysUntil(date)<0 ? [{client,date,status:'renewed'}] : [];
-  });
+    return assignedAt && assignedAt<=date && daysUntil(date)<0 ? [{client,packId,date,status:'renewed'}] : [];
+  }));
 }
 function monthEvents(events, month){
   return events.filter(({date,status})=>Number(date.slice(5,7))===month+1 && shown('pipe',status));
@@ -716,11 +685,11 @@ function renderPipeDetails(rows, compared, comparisonYear){
   PIPE.page = Math.min(PIPE.page,pageCount-1);
   const from = PIPE.page*pageSize;
   const labels = Object.fromEntries(PIPE_SERIES.map(({k,l})=>[k,l]));
-  const list = rows.slice(from,from+pageSize).map(({client,date,status})=>
-    `<tr><td>${detailClientName(client)}${ownTag(client)}</td><td>${client.packs.map(([id])=>badge(packOf(id))).join(' ') || '—'}</td>
+  const list = rows.slice(from,from+pageSize).map(({client,packId,date,status})=>
+    `<tr><td>${detailClientName(client)}${ownTag(client)}</td><td>${badge(packOf(packId))}</td>
       <td>${fmtD(date)}</td><td>${labels[status]}</td></tr>`).join('');
   $('#pipeDetails').innerHTML = `<div class="cd-h"><b>Échéances · ${MOIS[PIPE.month]} ${PIPE.year}</b>
-    <span class="note" aria-live="polite">${rows.length} client(s)${comparisonYear ? ` · ${comparisonYear} : ${compared.length}` : ''}</span></div>
+    <span class="note" aria-live="polite">${rows.length} pack(s)${comparisonYear ? ` · ${comparisonYear} : ${compared.length}` : ''}</span></div>
     ${rows.length ? `<div class="cd-t"><table><thead><tr><th>Client</th><th>Pack</th><th>Échéance</th><th>Statut</th></tr></thead><tbody>${list}</tbody></table></div>`
       : '<div class="cd-empty">Aucune échéance ce mois-ci</div>'}
     ${pageCount>1 ? `<div class="client-pager"><span>${from+1}–${Math.min(from+pageSize,rows.length)} sur ${rows.length}</span>
@@ -735,7 +704,7 @@ function renderPipeDetails(rows, compared, comparisonYear){
 }
 function renderPipe(){
   PIPE.year ??= TODAY.getFullYear();
-  const clients = CLIENTS.filter(c=>c.exp && inDirectScope(c));
+  const clients = CLIENTS.filter(inDirectScope);
   const comparisonYear = PIPE.comparison ? PIPE.year-PIPE.comparison : null;
   const events = renewalEvents(clients,PIPE.year);
   const comparisonEvents = comparisonYear ? renewalEvents(clients,comparisonYear) : [];
@@ -743,14 +712,15 @@ function renderPipe(){
   const previous = MOIS.map((_,i)=>comparisonEvents.filter(({date})=>Number(date.slice(5,7))===i+1));
   const firstMonthWithEvents = current.findIndex(rows=>rows.length);
   PIPE.month ??= PIPE.year===TODAY.getFullYear() ? TODAY.getMonth() : Math.max(0,firstMonthWithEvents);
-  const expired = clients.filter(c=>pipeStatus(c.exp)==='past').length;
-  const soon = clients.filter(c=>daysUntil(c.exp)>=0 && daysUntil(c.exp)<=renewalWindow).length;
+  const deadlines = clients.flatMap(c=>c.packs.map(([, , expiry])=>expiry || c.exp)).filter(Boolean);
+  const expired = deadlines.filter(date=>pipeStatus(date)==='past').length;
+  const soon = deadlines.filter(date=>pipeStatus(date)==='soon').length;
   const rate = rows=>{
     const past = rows.filter(({status})=>status==='past').length;
     const renewed = rows.filter(({status})=>status==='renewed').length;
     return past+renewed ? `${pct(renewed,past+renewed)} %` : '—';
   };
-  $('#pipeSub').innerHTML = `Clients par mois d’expiration · <span class="ynav"><button type="button" data-py="-1" aria-label="Année précédente">‹</button>
+  $('#pipeSub').innerHTML = `Packs par mois d’expiration · <span class="ynav"><button type="button" data-py="-1" aria-label="Année précédente">‹</button>
     <b>${PIPE.year}</b><button type="button" data-py="1" aria-label="Année suivante">›</button></span>`;
   $$('#pipeSub [data-py]').forEach(button=>button.onclick=()=>{
     PIPE.year += +button.dataset.py;
@@ -762,8 +732,8 @@ function renderPipe(){
   $('#pipeCompare').innerHTML = '<option value="0">Sans comparaison</option>' + [1,2,3].map(n=>
     `<option value="${n}">${PIPE.year-n}${n===1?' (année précédente)':''}</option>`).join('');
   $('#pipeCompare').value = String(PIPE.comparison);
-  $('#pipeSummary').innerHTML = `<span class="st off"><i></i>${expired} expiré(s) · ${pct(expired,clients.length)} %</span>
-    <span class="st warn"><i></i>${soon} dans les ${renewalWindow} j · ${pct(soon,clients.length)} %</span>
+  $('#pipeSummary').innerHTML = `<span class="st off"><i></i>${expired} expiré(s) · ${pct(expired,deadlines.length)} %</span>
+    <span class="st warn"><i></i>${soon} dans les ${renewalWindow} j · ${pct(soon,deadlines.length)} %</span>
     <span class="note">Taux de renouvellement simulé · ${PIPE.year} : ${rate(events)}${comparisonYear ? ` · ${comparisonYear} : ${rate(comparisonEvents)}` : ''}</span>`;
   const selectedRows = current[PIPE.month].sort((a,b)=>a.date.localeCompare(b.date) || a.client.name.localeCompare(b.client.name,'fr'));
   renderPipeChart(current,previous,comparisonYear);
@@ -779,7 +749,7 @@ function renderPacks(){
       <div class="meta">${badge(p)}<span class="fc">☷ ${p.features.size} fonctionnalité(s)</span><span class="fc">· ${holders(p).length} client(s)</span></div>
       <p>${esc(p.desc)}</p>
       <div class="tys">Équipements : ${p.types.size===EQ_TYPES.length?'tous les types':[...p.types].join(', ')}</div></div>
-      <button class="ibtn" data-edit="${p.id}" aria-label="Modifier">${ICON_EDIT}</button></div>`).join('') || `<div class="pitem note">Aucun pack</div>`;
+      ${canManagePacks ? `<button type="button" class="ibtn" data-edit="${p.id}" aria-label="Modifier le pack ${esc(p.name)}">${ICON_EDIT}</button>` : ''}</div>`).join('') || `<div class="pitem note">Aucun pack</div>`;
   $$('#plist [data-edit]').forEach(b=>b.onclick=()=>openPack(+b.dataset.edit));
   const cur = $('#fPack').value;
   $('#fPack').innerHTML = `<option value="">Tous les packs</option>` + PACKS.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
@@ -800,39 +770,59 @@ function renderClients(){
       const du = daysUntil(c.exp), inc = incoherent(c);
       const tag = !isActive(c) ? '' : du<=P.crit ? `<span class="ago bad">J-${du}</span>` : du<=P.renew ? `<span class="ago warn">J-${du}</span>` : '';
       let h = `<tr class="r"><td><div class="cname">${esc(c.name)}${ownTag(c)}</div><div class="cmail">${esc(c.mail)}</div></td>
-        <td><div class="pks">${c.packs.map(([id])=>badge(packOf(id))).join('')}</div></td>
+        <td><div class="pks">${c.packs.map(([id])=>badge(packOf(id))).join('') || 'Sans pack'}</div></td>
         <td><button class="incoh" style="color:var(--ink2);font-weight:500" data-open="${c.id}">${c.eq.length} équip. ${c.eq.length?(openRows.has(c.id)?'▴':'▾'):''}</button>
           ${inc.length?`<div><button class="incoh" data-open="${c.id}">⚠ ${inc.length} hors pack</button></div>`:''}</td>
         <td style="white-space:nowrap">${fmtD(c.exp)} ${tag}</td>
         <td>${isActive(c)?'<span class="st on"><i></i>Actif</span>':'<span class="st off"><i></i>Bloqué</span>'}</td>
-        <td><div class="acts"><button class="ibtn" data-cp="${c.id}" title="Modifier les packs">${ICON_EDIT}</button><button class="ibtn" data-pay="${c.id}" title="Paiement">${ICON_PAY}</button></div></td></tr>`;
+        <td><div class="acts">${permissions?.canAssignPacks ? `<button type="button" class="ibtn" data-cp="${c.id}" title="Modifier les packs" aria-label="Modifier les packs de ${esc(c.name)}">${ICON_EDIT}</button>` : ''}${permissions?.canManagePayment ? `<button type="button" class="ibtn" data-pay="${c.id}" title="Paiement">${ICON_PAY}</button>` : ''}</div></td></tr>`;
       if (openRows.has(c.id) && c.eq.length){
         const sup = supported(c);
-        h += `<tr class="det"><td colspan="6"><div class="det-in"><table><thead><tr><th>N° série</th><th>Type</th><th>Affecté le</th><th>Connexion</th><th>Couvert par</th></tr></thead><tbody>${c.eq.map(e=>{
+        h += `<tr class="det"><td colspan="6"><div class="det-in"><table><thead><tr><th>N° série</th><th>Type</th><th>Affecté le</th><th>Connexion</th><th>Pack affecté</th></tr></thead><tbody>${c.eq.map(e=>{
           const cov = c.packs.filter(([id])=>packOf(id).types.has(e[1])).map(([id])=>packOf(id).name);
           return `<tr><td class="mono">${e[0]}</td><td>${e[1]}</td><td>${fmtD(e[2])}</td>
             <td>${!e[3]?'<span class="st off"><i></i>Jamais</span>':eqConnected(e)?'<span class="st on"><i></i>Connecté</span>':`<span class="st off"><i></i>${daysSince(e[3])} j</span>`}</td>
-            <td>${!c.packs.length?'—':sup.has(e[1])?cov.join(', '):'<b style="color:var(--red)">Aucun pack du client</b>'}</td></tr>`; }).join('')}</tbody></table></div></td></tr>`;
+            <td title="${esc(cov.join(', '))}">${e[4] != null ? badge(packOf(e[4])) : sup.has(e[1]) ? 'Non affecté' : 'Aucun pack compatible'}</td></tr>`; }).join('')}</tbody></table></div></td></tr>`;
       }
       return h;
     }).join('') + (list.length?'':`<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:28px">Aucun client</td></tr>`) + '</tbody>';
   $$('#clist [data-open]').forEach(b=>b.onclick=()=>{ const id=+b.dataset.open; openRows.has(id)?openRows.delete(id):openRows.add(id); renderClients(); });
   $$('#clist [data-cp]').forEach(b=>b.onclick=()=>openClientPacks(+b.dataset.cp));
   $$('#clist [data-pay]').forEach(b=>b.onclick=()=>openPay(+b.dataset.pay));
-  $('#chips').innerHTML = `<span>${list.length} client(s)</span>` + (a ? `<span class="chip">${a.ref} · ${a.title()} <button data-clr>×</button></span>` : '');
+  $('#chips').innerHTML = `<span role="status">${list.length} ${list.length===1?'client':'clients'}</span>` + (a ? `<span class="chip">${a.ref} · ${a.title()} <button type="button" data-clr aria-label="Effacer le filtre d’alerte">×</button></span>` : '');
+  $('#pack-clear-filters').hidden = !(F.search || F.pack || F.alert);
   const clr = $('[data-clr]'); if (clr) clr.onclick = ()=>{ F.alert=''; renderAlerts(); renderClients(); };
 }
 
+const PACK_BI_KEY = 'fiq.packs.bi';
+let biOn = false;
+try { biOn = window.localStorage.getItem(PACK_BI_KEY) === '1'; } catch {}
+
+function renderBi(){
+  renderPipe();
+  renderEvo();
+  renderRank();
+}
+function syncBiVisibility(){
+  $('#pack-bi-toggle').setAttribute('aria-checked', String(biOn));
+  $('#pack-bi').hidden = !biOn;
+}
 function renderAll(){
   if (!renderPeriod()) return;
-  renderKpis(); renderAlerts(); renderRank(); renderEvo(); renderPipe(); renderPacks(); renderClients();
+  renderKpis(); renderAlerts(); renderPacks(); renderClients();
+  if (biOn) renderBi();
 }
 
 /* ===================== Modales ===================== */
-const closeModal = () => { $('#modal').innerHTML = ''; };
+let packEditorTrigger = null;
+const closeModal = () => {
+  $('#modal').innerHTML = '';
+  packEditorTrigger?.focus({preventScroll:true});
+  packEditorTrigger = null;
+};
 function modal(w, title, body, foot){
-  $('#modal').innerHTML = `<div class="ov" id="ov"><div class="modal" style="max-width:${w}px" role="dialog" aria-modal="true">
-    <div class="mh"><h3>${title}</h3><button class="ibtn" data-x aria-label="Fermer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+  $('#modal').innerHTML = `<div class="ov" id="ov"><div class="modal" style="max-width:${w}px" role="dialog" aria-modal="true" aria-labelledby="pack-dialog-title">
+    <div class="mh"><h3 id="pack-dialog-title">${title}</h3><button class="ibtn" data-x aria-label="Fermer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
     <div class="mb">${body}</div><div class="mf">${foot}</div></div></div>`;
   $('#ov').onclick = e => { if (e.target.id==='ov' || e.target.closest('[data-x]')) closeModal(); };
 }
@@ -840,26 +830,35 @@ function modal(w, title, body, foot){
 /* --- Modifier / créer un pack (captures 2 et 3) --- */
 let D, openNodes, tq = '';
 function openPack(id){
+  if (!canManagePacks) return;
+  packEditorTrigger = document.activeElement;
   const p = packOf(id);
   D = p ? {id, name:p.name, desc:p.desc, color:p.color, types:new Set(p.types), features:new Set(p.features)}
         : {id:null, name:'', desc:'', color:'slate', types:new Set(), features:new Set()};
   openNodes = new Set(TREE.map(m=>m.id)); tq = '';
-  modal(980, p ? 'Modifier un pack' : 'Nouveau pack', `<div class="pe">
-    <div>
-      <label class="fl">Nom du pack</label><input class="inp" id="mName" value="${esc(D.name)}">
-      <label class="fl" style="margin-top:14px">Description</label><textarea class="inp" id="mDesc">${esc(D.desc)}</textarea>
-      <label class="fl" style="margin-top:14px">Couleur</label><div class="colors" id="mCol"></div>
-      <div class="tybox"><div class="th"><div><b>Types d'équipements supportés</b><p>Cochez les types supportés. Les quotas seront définis dans la modale d'affectation client.</p></div><button class="btn sm" id="mAllTy">Tout ajouter</button></div><div id="mTy"></div></div>
-      <div class="selbox">☑ <b>Fonctionnalités sélectionnées</b><small id="mCnt"></small></div>
-      <div style="display:flex;gap:8px;margin-top:12px"><button class="btn" style="flex:1;justify-content:center" id="mAll">Tout sélectionner</button><button class="btn" style="flex:1;justify-content:center" id="mNone">Tout retirer</button></div>
-    </div>
-    <div>
-      <div class="tree-tools"><label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><input id="mQ" placeholder="Rechercher une fonctionnalité…"></label><button class="btn" id="mExp">Déplier</button><button class="btn" id="mCol2">Réduire</button></div>
+  modal(980, p ? 'Modifier un pack' : 'Nouveau pack', `<div class="pe pack-editor">
+    <section class="pack-editor-card" aria-labelledby="pack-info-title">
+      <h4 id="pack-info-title">Informations du pack</h4>
+      <label class="fl" for="mName">Nom du pack <span aria-hidden="true">*</span></label>
+      <input class="inp" id="mName" required aria-describedby="mNameError" placeholder="Ex. FleetIQ Premium" value="${esc(D.name)}">
+      <p id="mNameError" class="pack-field-error" role="alert"></p>
+      <label class="fl" for="mDesc">Description</label>
+      <textarea class="inp" id="mDesc" placeholder="Décrivez le contenu du pack…">${esc(D.desc)}</textarea>
+      <div class="fl" id="pack-color-label">Couleur</div><div class="colors" id="mCol" role="group" aria-labelledby="pack-color-label"></div>
+      <div class="tybox"><div class="th"><div><b>Équipements compatibles</b><p>Les quotas sont définis lors de l’affectation au client.</p></div><button type="button" class="btn sm" id="mAllTy">Tout ajouter</button></div><div id="mTy"></div></div>
+    </section>
+    <section class="pack-editor-card" aria-labelledby="pack-features-title">
+      <div class="pack-editor-heading"><h4 id="pack-features-title">Fonctionnalités</h4><span id="mCnt" class="pack-feature-count" aria-live="polite"></span></div>
+      <div class="tree-tools"><label class="search"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><input type="search" id="mQ" aria-label="Rechercher une fonctionnalité" placeholder="Rechercher une fonctionnalité…"></label></div>
+      <div class="pack-editor-actions">
+        <button type="button" class="btn sm" id="mAll">Tout sélectionner</button><button type="button" class="btn sm" id="mNone">Tout retirer</button>
+        <button type="button" class="btn sm" id="mExp">Déplier</button><button type="button" class="btn sm" id="mCol2">Réduire</button>
+      </div>
       <div class="tree" id="mTree"></div>
-    </div></div>`,
+    </section></div>`,
     `<button class="btn" data-x>Annuler</button><button class="btn primary" id="mSave">Enregistrer</button>`);
-  const col = () => { $('#mCol').innerHTML = Object.keys(COLORS).map(k=>`<button data-c="${k}" class="${D.color===k?'on':''}" style="${D.color===k?`background:${COLORS[k].bg};color:${COLORS[k].fg};border-color:${COLORS[k].solid}`:''}">${k}</button>`).join('');
-    $$('#mCol [data-c]').forEach(b=>b.onclick=()=>{ D.color=b.dataset.c; col(); }); };
+  const col = () => { $('#mCol').innerHTML = Object.keys(COLORS).map(k=>`<button type="button" data-c="${k}" aria-pressed="${D.color===k}" class="${D.color===k?'on':''}" style="${D.color===k?`background:${COLORS[k].bg};color:${COLORS[k].fg};border-color:${COLORS[k].solid}`:''}">${k}</button>`).join('');
+    $$('#mCol [data-c]').forEach(b=>b.onclick=()=>{ D.color=b.dataset.c; col(); $(`#mCol [data-c="${D.color}"]`)?.focus(); }); };
   const ty = () => { $('#mTy').innerHTML = EQ_TYPES.map(t=>`<label class="ck"><input type="checkbox" data-t="${t}" ${D.types.has(t)?'checked':''}>${t}</label>`).join('');
     $$('#mTy [data-t]').forEach(b=>b.onchange=()=>{ b.checked?D.types.add(b.dataset.t):D.types.delete(b.dataset.t); }); };
   col(); ty(); drawTree();
@@ -869,12 +868,34 @@ function openPack(id){
   $('#mExp').onclick = ()=>{ (function all(n){ n.forEach(x=>{ if(x.c){ openNodes.add(x.id); all(x.c); } }); })(TREE); drawTree(); };
   $('#mCol2').onclick = ()=>{ openNodes.clear(); drawTree(); };
   $('#mQ').oninput = e=>{ tq = e.target.value.trim().toLowerCase(); drawTree(); };
-  $('#mSave').onclick = ()=>{
-    const name = $('#mName').value.trim(); if (!name){ $('#mName').focus(); $('#mName').style.borderColor='var(--red)'; return; }
-    const v = {name, desc:$('#mDesc').value.trim(), color:D.color, types:D.types, features:D.features};
-    if (D.id) Object.assign(packOf(D.id), v); else { const id = Math.max(...PACKS.map(p=>p.id))+1; PACKS.push({id, ...v}); heatSel = id; }
-    closeModal(); renderAll();
+  const nameField = $('#mName');
+  nameField.oninput = ()=>{
+    if (nameField.value.trim()) {
+      nameField.removeAttribute('aria-invalid');
+      $('#mNameError').textContent = '';
+    }
   };
+  $('#mSave').onclick = ()=>{
+    const name = nameField.value.trim();
+    if (!name) {
+      nameField.setAttribute('aria-invalid','true');
+      $('#mNameError').textContent = 'Saisissez le nom du pack.';
+      nameField.focus();
+      return;
+    }
+    const v = {name, desc:$('#mDesc').value.trim(), color:D.color, types:D.types, features:D.features};
+    const previous = packOf(D.id);
+    const saved = { id: previous?.id ?? Math.max(0,...PACKS.map(p=>p.id))+1, vehicleLimit:previous?.vehicleLimit ?? 50, isActive:previous?.isActive ?? true, ...v };
+    if (previous) Object.assign(previous, saved); else PACKS.push(saved);
+    opts.onSavePack?.({
+      id:saved.id, name:saved.name, description:saved.desc, color:saved.color, vehicleLimit:saved.vehicleLimit,
+      isActive:saved.isActive, supportedEquipments:[...saved.types], features:[...saved.features]
+    });
+    refreshEquipmentPacks();
+    closeModal(); renderAll();
+    if (id) $(`#plist [data-edit="${id}"]`)?.focus({preventScroll:true});
+  };
+  nameField.focus({preventScroll:true});
 }
 function drawTree(){
   const match = n => !tq || (n.c ? n.n.toLowerCase().includes(tq) || n.c.some(match) : n.n.toLowerCase().includes(tq));
@@ -899,8 +920,10 @@ function drawTree(){
 
 /* --- Packs d'un client (capture 4 : modifier / ajouter des packs) --- */
 function openClientPacks(id){
+  if (!permissions?.canAssignPacks) return;
   const c = CLIENTS.find(x=>x.id===id);
   const sel = new Map(c.packs.map(([p,d])=>[p,d]));
+  const prior = new Map(c.packs.map(assignment=>[assignment[0],assignment]));
   const draw = () => {
     const types = new Set([...sel.keys()].flatMap(p=>[...packOf(p).types]));
     const miss = sel.size ? c.eq.filter(e=>!types.has(e[1])) : [];
@@ -908,18 +931,27 @@ function openClientPacks(id){
         <span class="note" style="margin-left:auto">${sel.has(p.id)?`affecté le ${fmtD(sel.get(p.id))}`:`${p.features.size} fonct. · ${p.types.size===EQ_TYPES.length?'tous types':[...p.types].join(', ')}`}</span></label>`).join('') +
       `<div class="note" style="margin-top:12px">Parc : ${c.eq.map(e=>e[1]).join(', ') || 'aucun équipement'}</div>` +
       (miss.length ? `<div class="pay"><div class="warn1">⚠ ${miss.length} équipement(s) non couvert(s) par ces packs : ${[...new Set(miss.map(e=>e[1]))].join(', ')}.</div></div>` : '');
-    $$('#cpBody [data-p]').forEach(b=>b.onchange=()=>{ const p=+b.dataset.p; b.checked?sel.set(p, iso(TODAY)):sel.delete(p); draw(); });
+    $$('#cpBody [data-p]').forEach(b=>b.onchange=()=>{
+      const p = +b.dataset.p;
+      if (b.checked) sel.set(p, prior.get(p)?.[1] || iso(REAL_TODAY)); else sel.delete(p);
+      draw();
+      $(`#cpBody [data-p="${p}"]`)?.focus({preventScroll:true});
+    });
   };
   modal(520, `Packs — ${esc(c.name)}`, `<div id="cpBody"></div>`, `<button class="btn" data-x>Annuler</button><button class="btn primary" id="cpSave">Enregistrer</button>`);
   draw();
   $('#cpSave').onclick = ()=>{
-    c.packs.filter(([p])=>!sel.has(p)).forEach(([p,d])=>HIST.push({c:c.id,p,d}));      // l'ancienne ligne reste dans l'historique
-    c.packs = [...sel.entries()]; closeModal(); renderAll();
+    for (const [p,d] of sel) if (!prior.has(p)) HIST.push({c:c.id,p,d});
+    c.packs = [...sel].map(([p,d])=>prior.get(p) ?? [p,d,c.exp]);
+    opts.onAssignPacks?.(c.id, [...sel]);
+    refreshEquipmentPacks();
+    closeModal(); renderAll();
   };
 }
 
 /* --- Paiement (capture 5) --- */
 function openPay(id){
+  if (!permissions?.canManagePayment) return;
   closeBell();
   const c = CLIENTS.find(x=>x.id===id), du = daysUntil(c.exp);
   modal(440, `Paiement — ${esc(c.name)}`, `<div class="pay">
@@ -927,10 +959,16 @@ function openPay(id){
     <div class="kv">Statut actuel : ${isActive(c)?'<span class="st on"><i></i>Actif</span>':'<span class="st off"><i></i>Bloqué</span>'}</div>
     <div class="kv">Pack : ${c.packs.map(([p])=>badge(packOf(p))).join(' ')}</div>
     <div class="warn1">La validation du paiement met à jour l'expiration et réactive le client. Le blocage empêche l'accès jusqu'à régularisation.</div>
-    <label class="fl">Nouvelle date d'expiration</label><input type="date" class="inp" id="payDate" value="${iso(new Date(Math.max(d0(c.exp), d0(TODAY)) + 365*DAY))}"></div>`,
+    <label class="fl" for="payDate">Nouvelle date d'expiration</label><input type="date" class="inp" id="payDate" value="${iso(new Date(Math.max(d0(c.exp), d0(TODAY)) + 365*DAY))}"><p class="pack-field-error" id="payError" role="alert"></p></div>`,
     `<button class="btn danger" id="payBlock" style="margin-right:auto">⦸ Bloquer</button><button class="btn" data-x>Annuler</button><button class="btn primary" id="payOk">Valider le paiement</button>`);
-  $('#payBlock').onclick = ()=>{ c.blocked = true; closeModal(); renderAll(); };
-  $('#payOk').onclick = ()=>{ const v = $('#payDate').value; if (!v) return; c.exp = v; c.blocked = false; closeModal(); renderAll(); };
+  $('#payBlock').onclick = ()=>{ c.blocked = true; opts.onPayment?.(c.id, null); closeModal(); renderAll(); };
+  $('#payOk').onclick = ()=>{
+    const v = $('#payDate').value, error = validatePaymentExpiry(v, iso(REAL_TODAY));
+    if (error){ $('#payError').textContent = error; return; }
+    c.exp = v; c.blocked = false; c.packs = c.packs.map(([p,d])=>[p,d,v]);
+    opts.onPayment?.(c.id, v);
+    closeModal(); renderAll();
+  };
 }
 
 /* ===================== Contrôles ===================== */
@@ -952,7 +990,21 @@ $('#cTo').onchange = e=>{ CMP.to = e.target.value; renderAll(); };
 $('#qPack').oninput = renderPacks;
 $('#qClient').oninput = e=>{ F.search = e.target.value.trim().toLowerCase(); renderClients(); };
 $('#fPack').onchange = e=>{ F.pack = e.target.value; renderClients(); };
+$('#pack-clear-filters').onclick = ()=>{
+  F.alert = ''; F.search = ''; F.pack = '';
+  $('#qClient').value = ''; $('#fPack').value = '';
+  renderAlerts(); renderClients();
+  $('#qClient').focus({preventScroll:true});
+};
+$('#pack-bi-toggle').onclick = ()=>{
+  biOn = !biOn;
+  syncBiVisibility();
+  try { window.localStorage.setItem(PACK_BI_KEY, biOn ? '1' : '0'); } catch {}
+  if (biOn) renderBi();
+};
+syncBiVisibility();
 $('#pipeCompare').onchange = e=>{ PIPE.comparison = +e.target.value; renderPipe(); };
+$('#newPack').hidden = !canManagePacks;
 $('#newPack').onclick = ()=>openPack(null);
 // compte connecté : super admin = tout le réseau, revendeur = ses clients uniquement (le catalogue reste géré par Tunav)
 const setView = v => { VIEW = v; __root.classList.toggle('as-rev', !!v);
@@ -963,16 +1015,28 @@ $('#pView').value = '';   // le navigateur peut restaurer l'ancien choix du sél
 $$('[data-kd]').forEach(b=>b.onclick=()=>openDetail(b.dataset.kd));
 $('#bell').onclick = e=>{ e.stopPropagation(); const h = $('#bpanel').classList.toggle('hidden'); if (!h) renderBell(); };
 __on('click', e=>{ if (!e.target.closest('#bpanel') && !e.target.closest('#bell')) closeBell(); });
-__on('keydown', e=>{ if (e.key==='Escape'){ closeModal(); closeBell(); } });
+__on('keydown', e=>{
+  if (e.key==='Escape'){ closeModal(); closeBell(); return; }
+  if (e.key!=='Tab' || !$('.pack-editor')) return;
+  const targets = $$('#ov :is(button,input,textarea):not([disabled])').filter(el=>el.getClientRects().length);
+  const first = targets[0], last = targets.at(-1);
+  if (e.shiftKey && document.activeElement===first){ e.preventDefault(); last?.focus(); }
+  if (!e.shiftKey && document.activeElement===last){ e.preventDefault(); first?.focus(); }
+});
 
 
 function showTab(){}   // la documentation est dans Documentation-Packs-v3.html
 __on('click',e=>{ const g=e.target.closest('[data-go]'); if(g){ e.preventDefault(); location.href = 'Documentation-Packs-v3.html#' + g.dataset.go; }});
 
+const params = new URLSearchParams(location.search);
+const clientQuery = params.get('q') ?? '';
+$('#qClient').value = clientQuery;
+F.search = clientQuery.trim().toLowerCase();
 const initialView = localStorage.getItem('fa-view') || '';
 if (initialView) setView(initialView);
 else renderAll();
-if (new URLSearchParams(location.search).get('detail')==='renew') openDetail('renew');
+if (params.get('detail')==='renew') openDetail('renew');
+if (params.get('alerte')==='critique') focusAlert('crit');
 
 
   if (typeof opts.after === 'function') opts.after({ setView: typeof setView === 'function' ? setView : null });

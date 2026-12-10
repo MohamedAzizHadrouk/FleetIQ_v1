@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useMemo, useState } from 'react';
 import type { BackofficeRole } from '../utils/backofficePermissions';
 import { buildMockData, DEFAULT_DASHBOARD_SETTINGS } from './mock/generate';
+import { resolveEquipmentPack } from './mock/clientPacks';
 import type {
   ClientProfile,
   DashboardSettings,
@@ -77,6 +78,7 @@ type FleetStore = {
   /** Jour de référence du jeu fictif (début de journée) */
   mockToday: Date;
   packs: Pack[];
+  setPacks: React.Dispatch<React.SetStateAction<Pack[]>>;
   clients: FleetClient[];
   setClients: React.Dispatch<React.SetStateAction<FleetClient[]>>;
   /** Fiches clients (site, adresse, comptes…), par id client */
@@ -93,6 +95,7 @@ type FleetStore = {
   simConsumption: SimConsumption[];
   userConnections: UserConnection[];
   offerChanges: OfferChange[];
+  setOfferChanges: React.Dispatch<React.SetStateAction<OfferChange[]>>;
   vehicles: Vehicle[];
   setVehicles: React.Dispatch<React.SetStateAction<Vehicle[]>>;
   zones: SavZone[];
@@ -161,8 +164,18 @@ export function FleetStoreProvider({ children }: { children: React.ReactNode }) 
   const mock = useMemo(() => buildMockData(), []);
 
   const [clients, setClients] = useState<FleetClient[]>(mock.clients);
+  const [packs, setPacks] = useState<Pack[]>(mock.packs);
+  const [offerChanges, setOfferChanges] = useState<OfferChange[]>(mock.offerChanges);
   const [clientProfiles, setClientProfiles] = useState<Record<number, ClientProfile>>(mock.clientProfiles);
-  const [equipments, setEquipments] = useState<FleetEquipment[]>(mock.equipments);
+  const [equipmentRecords, setEquipments] = useState<FleetEquipment[]>(mock.equipments);
+  const equipments = useMemo(() => {
+    const byName = new Map(clients.map((client) => [client.name, client]));
+    const byId = new Map(packs.map((pack) => [pack.id, pack]));
+    return equipmentRecords.map((equipment) => {
+      const packId = resolveEquipmentPack(equipment, byName.get(equipment.client), byId);
+      return equipment.packId === packId ? equipment : { ...equipment, packId };
+    });
+  }, [clients, packs, equipmentRecords]);
   const [simOffers, setSimOffers] = useState<SimOffer[]>(mock.simOffers);
   const [simCards, setSimCards] = useState<SimCard[]>(mock.simCards);
   const [vehicles, setVehicles] = useState<Vehicle[]>(mock.vehicles);
@@ -180,7 +193,8 @@ export function FleetStoreProvider({ children }: { children: React.ReactNode }) 
       setDisconnectThresholdHours,
       dashboardSettings: DEFAULT_DASHBOARD_SETTINGS,
       mockToday: mock.today,
-      packs: mock.packs,
+      packs,
+      setPacks,
       clients,
       setClients,
       clientProfiles,
@@ -193,7 +207,8 @@ export function FleetStoreProvider({ children }: { children: React.ReactNode }) 
       setSimCards,
       simConsumption: mock.simConsumption,
       userConnections: mock.userConnections,
-      offerChanges: mock.offerChanges,
+      offerChanges,
+      setOfferChanges,
       vehicles,
       setVehicles,
       zones: mock.zones,
@@ -203,7 +218,7 @@ export function FleetStoreProvider({ children }: { children: React.ReactNode }) 
       kpiSnapshots: mock.kpiSnapshots
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [currentUserRole, currentUserName, backofficeRole, disconnectThresholdHours, mock, clients, clientProfiles, equipments, simOffers, simCards, vehicles, interventions]
+    [currentUserRole, currentUserName, backofficeRole, disconnectThresholdHours, mock, packs, offerChanges, clients, clientProfiles, equipments, simOffers, simCards, vehicles, interventions]
   );
 
   return <FleetStoreContext.Provider value={value}>{children}</FleetStoreContext.Provider>;

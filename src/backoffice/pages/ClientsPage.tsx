@@ -46,7 +46,8 @@ import {
   isStockClientName
 } from '../utils/fleetVisibility';
 import { exportClientsToExcel, exportClientsToPdf } from '../utils/clientTableExport';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import { isTunavPackClient } from '../state/mock/clientPacks';
 import { CalendarDays, ChevronDown, ChevronUp, GitCompareArrows, WifiOff } from 'lucide-react';
 import { ClientFiche, type FicheTab } from '../components/clients/ClientFiche';
 import { ClientsOverview, type CompareCounts } from '../components/clients/ClientsOverview';
@@ -225,8 +226,6 @@ const STEPS = [
   label: 'Compte'
 }];
 
-const FLEETIQ_ABONNEMENTS = ['FleetIQ Secure', 'FleetIQ Pro', 'FleetIQ Mechanics', 'FleetIQ Vision'] as const;
-
 function InstallPlateSelect({
   value,
   onChange,
@@ -387,7 +386,6 @@ export function ClientsPage() {
   // Multi-step Add/Edit Modal State
   const [isAddEditModalOpen, setIsAddEditModalOpen] = useState(false);
   const [selectedClient, setSelectedClient] = useState<any>(null);
-  const [editAbonnement, setEditAbonnement] = useState<string>(FLEETIQ_ABONNEMENTS[0]);
   const [currentStep, setCurrentStep] = useState(1);
   const [clientType, setClientType] = useState<'Simple' | 'Revendeur'>('Simple');
   // FleetIQ 06 – fiche client unique (CLI-F-01), état de la page v3
@@ -463,11 +461,6 @@ export function ClientsPage() {
   // --- Handlers ---
   const openAddEditModal = (client: any = null) => {
     setSelectedClient(client);
-    const nextAbonnement =
-    client?.abonnement && FLEETIQ_ABONNEMENTS.includes(client.abonnement as (typeof FLEETIQ_ABONNEMENTS)[number]) ?
-    client.abonnement :
-    FLEETIQ_ABONNEMENTS[0];
-    setEditAbonnement(nextAbonnement);
     setCurrentStep(1);
     setClientType(isResellerUser ? 'Simple' : client?.type === 'Revendeur' ? 'Revendeur' : 'Simple');
     // FleetIQ 13 : formulaire contrôlé, pré-rempli depuis FleetStore (fiche + client)
@@ -532,7 +525,7 @@ export function ClientsPage() {
     const profile: ClientProfile = {
       website: form.website.trim(),
       formula: previousProfile?.formula ?? '',
-      abonnement: editingId != null ? editAbonnement : previousProfile?.abonnement ?? '',
+      abonnement: previousProfile?.abonnement ?? '',
       timezone: form.timezone,
       address: form.address.trim(),
       tel2: form.tel2.trim(),
@@ -1565,24 +1558,20 @@ export function ClientsPage() {
                           <option value="UTC+2">UTC+2 (Europe de l'Est)</option>
                         </select>
                       </div>
-                      {selectedClient &&
-                    <div className="col-span-1 md:col-span-2">
-                          <label className="block text-mention font-medium text-text mb-1">
-                            Abonnement FleetIQ
-                          </label>
-                          <select
-                        value={editAbonnement}
-                        onChange={(e) => setEditAbonnement(e.target.value)}
-                        className="w-full px-3 py-2 border border-border-strong rounded-card focus-visible:ring-3 focus-visible:ring-focus focus-visible:border-transparent text-small transition-shadow">
-                        
-                            {FLEETIQ_ABONNEMENTS.map((ab) =>
-                        <option key={ab} value={ab}>
-                                {ab}
-                              </option>
-                        )}
-                          </select>
+                      {selectedClient && isTunavPackClient(selectedClient) && (
+                        <div className="col-span-1 rounded-control border border-border bg-surface-muted p-3 md:col-span-2">
+                          <p className="mb-1 text-mention font-medium text-text">Packs FleetIQ</p>
+                          <p className="text-small text-text">
+                            {(selectedClient.packs as FleetClient['packs']).map(({packId}) => packs.find((pack) => pack.id === packId)?.name)
+                              .filter(Boolean).join(' · ') || 'Sans pack'}
+                          </p>
+                          {permissions?.subscriptions.canAssignPacks && (
+                            <Link className="mt-2 inline-block text-small font-medium text-primary hover:underline" to={`/backoffice/subscriptions?q=${encodeURIComponent(selectedClient.name)}#pack-assignments`}>
+                              Gérer les affectations dans Gestion des packs
+                            </Link>
+                          )}
                         </div>
-                    }
+                      )}
                     </div>
                   </div>
                 }

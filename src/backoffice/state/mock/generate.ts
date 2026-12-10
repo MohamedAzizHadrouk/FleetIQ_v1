@@ -10,6 +10,7 @@
  * - Champs nouveaux = « à confirmer back-end » (voir types.ts).
  */
 import { Rng } from './rng';
+import { isTunavPackClient } from './clientPacks';
 import { buildSavInterventions, SAV_TECHNICIANS, SAV_ZONE_LIST } from './interventions';
 import { addDays, daysBetween, parseDate, startOfDay, toDateLocal, toIsoDate, toIsoMonth } from './dates';
 import {
@@ -321,6 +322,21 @@ export function buildMockData(now: Date = new Date()): MockData {
     }
   }
 
+  // Affectations simultanées distinctes, sans remplacer le pack déjà acheté.
+  clients.filter((c) => isTunavPackClient(c) && c.packs.length === 1).forEach((client, index) => {
+    if (index % 5 !== 0) return;
+    const alternatives = packs.filter((pack) => pack.id !== client.packs[0].packId);
+    const original = parseDate(client.packs[0].assignedAt) ?? today;
+    const extraCount = index % 15 === 0 ? 2 : 1;
+    for (let offset = 0; offset < extraCount; offset++) {
+      const pack = alternatives[(index + offset) % alternatives.length];
+      const proposed = addDays(original, 14 * (offset + 1));
+      const date = iso(proposed > today ? today : proposed);
+      client.packs.push(makeAssignment(pack, pack.id, date, client.expiry));
+      offerChanges.push({ clientId: client.id, date, fromPackId: null, toPackId: pack.id, direction: 'nouveau' });
+    }
+  });
+
   // 4. clients « stock » (Tunav_Stock, <Revendeur>_Stock) – exclus de tous les KPI
   const resellerClients = clients.filter((c) => c.type === 'Revendeur');
   const stockClients: FleetClient[] = resellerClients.map((r) => ({
@@ -403,13 +419,14 @@ export function buildMockData(now: Date = new Date()): MockData {
   const serverFor = (city: string) =>
     SAV_ZONES.find((z) => z.cities.includes(city))?.id === 'sud' ? 'Srv-Sfax-1' : 'Srv-Tunis-1';
 
-  const makeEquipment = (client: FleetClient, net: NetworkProfile): FleetEquipment => {
+  const makeEquipment = (client: FleetClient, net: NetworkProfile, index: number): FleetEquipment => {
     const id = nextEqId++;
-    const packId = client.packs[0]?.packId;
+    const assignment = client.packs[index % Math.max(1, client.packs.length)];
+    const packId = assignment?.packId;
     const pack = packId ? packById.get(packId) : undefined;
     const equipmentType = pack ? rng.pick(pack.supportedEquipments) : rng.pick(EQUIPMENT_TYPES);
-    const created = parseDate(client.createdAt) ?? daysAgo(365);
-    const span = Math.max(1, Math.floor(daysBetween(created, today)));
+    const created = parseDate(assignment?.assignedAt) ?? parseDate(client.createdAt) ?? daysAgo(365);
+    const span = Math.max(0, Math.floor(daysBetween(created, today)));
     const assignedAt = addDays(created, rng.int(0, span));
     const recent = daysBetween(assignedAt, today) < 4;
     const installed = rng.chance(recent ? 0.3 : net.install);
@@ -449,7 +466,7 @@ export function buildMockData(now: Date = new Date()): MockData {
     const net = networkByName.get(client.reseller === 'Tunav' && client.type === 'Revendeur' ? client.name : client.reseller) ?? NETWORK[0];
     const count = 1 + Math.floor(Math.pow(rng.next(), 1.6) * 11);
     for (let i = 0; i < count; i++) {
-      const eq = makeEquipment(client, net);
+      const eq = makeEquipment(client, net, i);
       if (client.type === 'Revendeur') eq.reseller = client.name; // flotte propre du revendeur
       eq.iccid = newIccid();
       eq.sim = newPhone();
