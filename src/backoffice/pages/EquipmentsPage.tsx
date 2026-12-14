@@ -43,6 +43,7 @@ import { EquipmentsBell, LiveAlertToast } from '../components/equipments/Equipme
 import { EquipmentFicheSummary } from '../components/equipments/EquipmentFicheSummary';
 import { PageChrome, PageShell } from '../components/shell/PageShell';
 import { Button } from '../components/ui/Button';
+import { Field, Input, Select } from '../components/ui/Field';
 import { EquipmentType, EQUIPMENT_TYPES, useFleetStore } from '../state/FleetStore';
 import { parseDate } from '../state/mock/dates';
 import { useBackofficePermissions, useBackofficeRole } from '../hooks/useBackofficePermissions';
@@ -152,7 +153,7 @@ export function EquipmentsPage() {
   const [toastClosed, setToastClosed] = useState(false);
   const [pendingImei, setPendingImei] = useState<string | null>(null);
   const tableRef = useRef<HTMLDivElement>(null);
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [equipmentToDelete, setEquipmentToDelete] = useState<any | null>(null);
 
@@ -187,6 +188,8 @@ export function EquipmentsPage() {
   const [assignError, setAssignError] = useState<string | null>(null);
 
   const [isAddStockOpen, setIsAddStockOpen] = useState(false);
+  const [stockError, setStockError] = useState('');
+  const closeAddStock = useCallback(() => setIsAddStockOpen(false), []);
   const [newStock, setNewStock] = useState({
     serial: '',
     server: '',
@@ -650,6 +653,8 @@ export function EquipmentsPage() {
   };
 
   const openAddStock = () => {
+    if (!permissions?.equipments.canAdd) return;
+    setStockError('');
     setNewStock({
       serial: '',
       server: '',
@@ -664,12 +669,20 @@ export function EquipmentsPage() {
   };
 
   const confirmAddStock = () => {
+    if (!permissions?.equipments.canAdd) return;
     const serial = newStock.serial.trim();
-    if (!serial) return;
-    const nextId = Math.max(0, ...equipments.map((e) => e.id)) + 1;
-    setEquipments((prev) => [
+    if (!serial) {
+      setStockError('Renseignez le numéro de série.');
+      return;
+    }
+    const sameSerial = (e: (typeof equipments)[number]) => e.serial.trim().toLowerCase() === serial.toLowerCase();
+    if (equipments.some(sameSerial)) {
+      setStockError('Ce numéro de série est déjà utilisé.');
+      return;
+    }
+    setEquipments((prev) => prev.some(sameSerial) ? prev : [
       {
-        id: nextId,
+        id: prev.reduce((max, e) => Math.max(max, e.id), 0) + 1,
         serial,
         equipmentType: newStock.equipmentType,
         supportsCan: newStock.supportsCan,
@@ -690,7 +703,8 @@ export function EquipmentsPage() {
       },
       ...prev
     ]);
-    setIsAddStockOpen(false);
+    closeAddStock();
+    setSearchParams({ etat: 'stock', q: serial }, { replace: true });
   };
 
   // Exports Excel / PDF existants : lignes filtrées du tableau, pack visible pour tous les rôles (aucun prix)
@@ -724,11 +738,11 @@ export function EquipmentsPage() {
     <>
       <MaquettePage
         slug="equipments"
-        markup={equipmentsMarkup}
+        markup={permissions?.equipments.canAdd ? equipmentsMarkup.replace('id="eq-add-stock" hidden', 'id="eq-add-stock"') : equipmentsMarkup}
         mount={mountEquipments}
         view={isResellerUser ? currentUserName : ''}
         role={role === 'responsable_sav' ? 'RespSAV' : role === 'technicien_sav' ? 'TechSAV' : ''}
-        actions={undefined}
+        actions={permissions?.equipments.canAdd ? { 'Ajouter un équipement': openAddStock } : undefined}
       />
 
       <Modal
@@ -1383,111 +1397,82 @@ export function EquipmentsPage() {
         </div>
       </Modal>
 
-      {/* Add stock equipment */}
-      <Modal isOpen={isAddStockOpen} onClose={() => setIsAddStockOpen(false)} title="Stock équipements" size="lg">
-        <div className="space-y-6">
-          <div>
-            <h3 className="text-small font-semibold text-text mb-3 pb-2 border-b border-border-subtle">
-              Informations Équipement
-            </h3>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-mention font-medium text-text mb-1">Type d’équipement</label>
-                <select
-                  value={newStock.equipmentType}
-                  onChange={(e) => setNewStock((p) => ({ ...p, equipmentType: e.target.value as EquipmentType }))}
-                  className="w-full px-3 py-2 border border-border-strong rounded-control focus-visible:ring-3 focus-visible:ring-focus focus-visible:border-transparent text-small bg-surface"
-                >
-                  {equipmentTypes.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-mention font-medium text-text mb-1">Bus CAN</label>
-                <select
-                  value={newStock.supportsCan ? 'yes' : 'no'}
-                  onChange={(e) => setNewStock((p) => ({ ...p, supportsCan: e.target.value === 'yes' }))}
-                  className="w-full px-3 py-2 border border-border-strong rounded-control focus-visible:ring-3 focus-visible:ring-focus focus-visible:border-transparent text-small bg-surface"
-                >
+      <Modal
+        isOpen={isAddStockOpen}
+        onClose={closeAddStock}
+        title="Stock équipements"
+        size="lg"
+        footer={
+          <>
+            <Button type="button" variant="secondary" onClick={closeAddStock}>Annuler</Button>
+            <Button type="submit" variant="primary" form="equipment-stock-form">Ajouter</Button>
+          </>
+        }
+      >
+        <form
+          id="equipment-stock-form"
+          className="space-y-6"
+          onSubmit={(event) => {
+            event.preventDefault();
+            confirmAddStock();
+          }}
+        >
+          <fieldset>
+            <legend className="mb-3 w-full border-b border-border-subtle pb-2 text-small font-semibold text-text">Informations équipement</legend>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label="Type d’équipement" htmlFor="stock-equipment-type">
+                <Select id="stock-equipment-type" value={newStock.equipmentType} onChange={(e) => setNewStock((p) => ({ ...p, equipmentType: e.target.value as EquipmentType }))}>
+                  {equipmentTypes.map((type) => <option key={type} value={type}>{type}</option>)}
+                </Select>
+              </Field>
+              <Field label="Bus CAN" htmlFor="stock-can">
+                <Select id="stock-can" value={newStock.supportsCan ? 'yes' : 'no'} onChange={(e) => setNewStock((p) => ({ ...p, supportsCan: e.target.value === 'yes' }))}>
                   <option value="no">Non</option>
                   <option value="yes">Oui</option>
-                </select>
-              </div>
-              <div className="md:col-span-2">
-                <label className="block text-mention font-medium text-text mb-1">Numéro de série (IMEI)</label>
-                <input
+                </Select>
+              </Field>
+              <Field label="Numéro de série (IMEI)" htmlFor="stock-imei" error={stockError} className="sm:col-span-2">
+                <Input
+                  id="stock-imei"
+                  required
+                  autoComplete="off"
                   value={newStock.serial}
-                  onChange={(e) => setNewStock((p) => ({ ...p, serial: e.target.value }))}
-                  className="w-full px-3 py-2 border border-border-strong rounded-control focus-visible:ring-3 focus-visible:ring-focus focus-visible:border-transparent text-small"
+                  invalid={Boolean(stockError)}
+                  aria-describedby={stockError ? 'stock-imei-error stock-sim-hint' : 'stock-sim-hint'}
+                  onChange={(e) => {
+                    setStockError('');
+                    setNewStock((p) => ({ ...p, serial: e.target.value }));
+                  }}
                 />
-              </div>
+              </Field>
             </div>
-          </div>
+            <p id="stock-sim-hint" className="mt-2 text-mention text-text-muted">La puce SIM sera associée lors de l’affectation à un client ou à un revendeur.</p>
+          </fieldset>
 
-          <div>
-            <h3 className="text-small font-semibold text-text mb-3 pb-2 border-b border-border-subtle">Connexion Serveur</h3>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-mention font-medium text-text mb-1">Serveur</label>
-                <input
-                  value={newStock.server}
-                  onChange={(e) => setNewStock((p) => ({ ...p, server: e.target.value }))}
-                  className="w-full px-3 py-2 border border-border-strong rounded-control focus-visible:ring-3 focus-visible:ring-focus focus-visible:border-transparent text-small"
-                />
-              </div>
-              <div>
-                <label className="block text-mention font-medium text-text mb-1">Port</label>
-                <input
-                  value={newStock.port}
-                  onChange={(e) => setNewStock((p) => ({ ...p, port: e.target.value }))}
-                  className="w-full px-3 py-2 border border-border-strong rounded-control focus-visible:ring-3 focus-visible:ring-focus focus-visible:border-transparent text-small"
-                />
-              </div>
+          <fieldset>
+            <legend className="mb-3 w-full border-b border-border-subtle pb-2 text-small font-semibold text-text">Connexion serveur</legend>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label="Serveur" htmlFor="stock-server">
+                <Input id="stock-server" value={newStock.server} onChange={(e) => setNewStock((p) => ({ ...p, server: e.target.value }))} />
+              </Field>
+              <Field label="Port" htmlFor="stock-port">
+                <Input id="stock-port" type="number" min={1} max={65535} value={newStock.port} onChange={(e) => setNewStock((p) => ({ ...p, port: e.target.value }))} />
+              </Field>
             </div>
-          </div>
+          </fieldset>
 
-          <div>
-            <h3 className="text-small font-semibold text-text mb-3 pb-2 border-b border-border-subtle">Dates</h3>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-mention font-medium text-text mb-1">Date du premier envoi</label>
-                <input
-                  type="date"
-                  value={newStock.firstSendDate}
-                  onChange={(e) => setNewStock((p) => ({ ...p, firstSendDate: e.target.value }))}
-                  className="w-full px-3 py-2 border border-border-strong rounded-control focus-visible:ring-3 focus-visible:ring-focus focus-visible:border-transparent text-small"
-                />
-              </div>
-              <div>
-                <label className="block text-mention font-medium text-text mb-1">Date contractuelle adoptée</label>
-                <input
-                  type="date"
-                  value={newStock.contractDate}
-                  onChange={(e) => setNewStock((p) => ({ ...p, contractDate: e.target.value }))}
-                  className="w-full px-3 py-2 border border-border-strong rounded-control focus-visible:ring-3 focus-visible:ring-focus focus-visible:border-transparent text-small"
-                />
-              </div>
+          <fieldset>
+            <legend className="mb-3 w-full border-b border-border-subtle pb-2 text-small font-semibold text-text">Dates</legend>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label="Date du premier envoi" htmlFor="stock-first-send">
+                <Input id="stock-first-send" type="date" value={newStock.firstSendDate} onChange={(e) => setNewStock((p) => ({ ...p, firstSendDate: e.target.value }))} />
+              </Field>
+              <Field label="Date contractuelle adoptée" htmlFor="stock-contract-date">
+                <Input id="stock-contract-date" type="date" value={newStock.contractDate} onChange={(e) => setNewStock((p) => ({ ...p, contractDate: e.target.value }))} />
+              </Field>
             </div>
-          </div>
-
-          <div className="flex justify-end gap-3 pt-4 border-t border-border-subtle">
-            <button
-              onClick={() => setIsAddStockOpen(false)}
-              className="px-4 py-2 text-small font-medium text-text bg-surface border border-border rounded-control hover:bg-surface-muted transition-colors duration-fast ease-standard"
-            >
-              Annuler
-            </button>
-            <button
-              onClick={confirmAddStock}
-              className="px-4 py-2 text-small font-medium text-text-inverse bg-primary rounded-card hover:bg-primary-hover transition-colors duration-fast ease-standard"
-            >
-              Ajouter
-            </button>
-          </div>
-        </div>
+          </fieldset>
+        </form>
       </Modal>
     </>
   );

@@ -107,7 +107,6 @@ type EquipFilter = Exclude<(typeof EQUIP_OPTIONS)[number][0], ''> | keyof typeof
 type BiListFilters = {
   type?: FleetClient['type'];
   status?: ClientState;
-  expiry?: ExpiryFilter;
   month?: string;
   activity?: ActivityFilter;
   equip?: EquipFilter;
@@ -244,6 +243,10 @@ export function ClientsRedesign({
   );
   const activeScope = isNetwork ? scope : 'resellers';
   const byReseller = activeScope === 'resellers';
+  const tableSort = useMemo<typeof sort>(
+    () => byReseller && sort.key === 'expiry' ? { key: 'name', dir: 1 } : sort,
+    [byReseller, sort]
+  );
   const scopeRows = useMemo(() => rows.filter((i) => inClientScope(i, activeScope)), [rows, activeScope]);
   const scopeTotals = useMemo(() => {
     return {
@@ -312,9 +315,9 @@ export function ClientsRedesign({
   const filtered = useMemo(() => {
     const list = typeRows.filter((i) => passDims(i));
     const val = (i: ClientInfo): number | string =>
-      sort.key === 'name'
+      tableSort.key === 'name'
         ? norm(i.client.name)
-        : sort.key === 'expiry'
+        : tableSort.key === 'expiry'
           ? (i.daysToExpiry ?? Number.MAX_SAFE_INTEGER)
           : i.assigned
             ? i.connected / i.assigned
@@ -328,9 +331,9 @@ export function ClientsRedesign({
       if (pa !== pb) return pa - pb;
       const va = val(a);
       const vb = val(b);
-      return (va < vb ? -1 : va > vb ? 1 : 0) * sort.dir;
+      return (va < vb ? -1 : va > vb ? 1 : 0) * tableSort.dir;
     });
-  }, [typeRows, status, expiryF, expiryMonth, equip, pack, expiryWindow, sort, byReseller, effectiveOwner, asOf]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [typeRows, status, expiryF, expiryMonth, equip, pack, expiryWindow, tableSort, byReseller, effectiveOwner, asOf]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => setPage(1), [activeScope, query, effectiveOwner, type, status, pack, expiryF, expiryMonth, activity, equip, pageSize]);
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
@@ -366,10 +369,9 @@ export function ClientsRedesign({
     if (isNetwork && activeScope !== 'tunav') setOwner(ownerName);
     setPage(1);
     setFiltersOpen(true);
-    setMoreOpen(Boolean(filters.expiry || filters.month || filters.activity || filters.equip));
+    setMoreOpen(Boolean(filters.month || filters.activity || filters.equip));
     if (filters.type) setType(filters.type);
     if (filters.status) setStatus(filters.status);
-    if (filters.expiry) setExpiryF(filters.expiry);
     if (filters.month) setExpiryMonth(filters.month);
     if (filters.activity) setActivity(filters.activity);
     if (filters.equip) setEquip(filters.equip);
@@ -386,7 +388,6 @@ export function ClientsRedesign({
       case 'assigned': return openBiList(ownerName, { equip: 'affectes' });
       case 'connected': return openBiList(ownerName, { equip: 'connectes' });
       case 'offline': return openBiList(ownerName, { equip: 'horsligne', type: 'Simple' });
-      case 'expiring': return openBiList(ownerName, { expiry: 'fenetre' });
       case 'blocked': return openBiList(ownerName, { status: 'blocked' });
       case 'clients': return openBiList(ownerName, {});
     }
@@ -451,7 +452,7 @@ export function ClientsRedesign({
   /** Colonne Pack / Clients : inutile quand on ne regarde que les clients d’un revendeur (pas de pack, pas de sous-clients) */
   const showContextCol = activeScope === 'tunav' || (isNetwork && (byReseller ? type !== 'Simple' : !effectiveOwner || effectiveOwner === 'Tunav (direct)'));
 
-  const toggleSort = (key: SortKey) => setSort((s) => (s.key === key ? { key, dir: s.dir === 1 ? -1 : 1 } : { key, dir: 1 }));
+  const toggleSort = (key: SortKey) => setSort({ key, dir: tableSort.key === key && tableSort.dir === 1 ? -1 : 1 });
   const addType = isNetwork && byReseller ? 'Revendeur' : 'Simple';
   const addLabel = addType === 'Revendeur' ? 'Ajouter un revendeur' : 'Ajouter un client';
 
@@ -591,7 +592,6 @@ export function ClientsRedesign({
             singleNetwork={!isNetwork || activeScope === 'tunav'}
             onMetric={openNetworkMetric}
             onStatusOwner={(ownerName, selectedStatus) => openBiList(ownerName, { status: selectedStatus })}
-            expiryWindow={expiryWindow}
             asOf={asOf}
             onActivity={(bucket) => openBiList(biOwner, { activity: bucket })}
             onMonth={(month) => openBiList(biOwner, { month })}
@@ -797,7 +797,7 @@ export function ClientsRedesign({
                 <table className="w-full text-small">
                   <thead>
                     <tr className="bg-surface-muted text-left">
-                      <SortTh label="Client" k="name" sort={sort} onSort={toggleSort} />
+                      <SortTh label="Client" k="name" sort={tableSort} onSort={toggleSort} />
                       <th className={`${TH} max-2xl:hidden`}>{activeScope === 'all' ? 'Revendeur' : 'Réseau'}</th>
                       {showContextCol && (
                         <th className={`${TH} ${type === 'Revendeur' ? '' : 'max-xl:hidden'}`}>
@@ -821,10 +821,10 @@ export function ClientsRedesign({
                           </>
                         }
                         k="parc"
-                        sort={sort}
+                        sort={tableSort}
                         onSort={toggleSort}
                       />
-                      <SortTh label="Échéance" k="expiry" sort={sort} onSort={toggleSort} />
+                      {!byReseller && <SortTh label="Échéance" k="expiry" sort={tableSort} onSort={toggleSort} />}
                       <th className={TH}>Statut</th>
                       <th className={`${TH} max-2xl:hidden`}>Dernière connexion</th>
                       <th className={`${TH} text-right`}>
@@ -901,9 +901,11 @@ export function ClientsRedesign({
                         <td className="px-2 py-2 xl:px-3">
                           <ParcCell info={i} />
                         </td>
-                        <td className="px-2 py-2 xl:px-3">
-                          <ExpiryCell info={i} windowDays={expiryWindow} />
-                        </td>
+                        {!byReseller && (
+                          <td className="px-2 py-2 xl:px-3">
+                            <ExpiryCell info={i} windowDays={expiryWindow} />
+                          </td>
+                        )}
                         <td className="px-2 py-2 xl:px-3">
                           <StatusCell info={i} asOf={asOf} />
                         </td>
@@ -977,7 +979,7 @@ export function ClientsRedesign({
                       </div>
                       <div className="flex w-full items-end justify-between gap-3">
                         <ParcCell info={i} compact />
-                        <ExpiryCell info={i} windowDays={expiryWindow} />
+                        {!byReseller && <ExpiryCell info={i} windowDays={expiryWindow} />}
                       </div>
                     </button>
                   </li>

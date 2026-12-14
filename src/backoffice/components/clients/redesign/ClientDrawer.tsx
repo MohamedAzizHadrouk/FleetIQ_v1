@@ -8,6 +8,7 @@ import {
   MapPin,
   Pencil,
   Phone,
+  Search,
   Settings2,
   UserRound,
   Users,
@@ -17,13 +18,16 @@ import {
   X
 } from 'lucide-react';
 import { Button } from '../../ui/Button';
+import { Field, Input, Select } from '../../ui/Field';
 import { StatusTag } from '../../ui/StatusTag';
 import { FOCUS, TRANSITION } from '../../ui/focus';
 import type { ClientInfo } from '../../../utils/clientsKpis';
 import type { ClientProfile, FleetClient, FleetEquipment } from '../../../state/FleetStore';
+import { addDays, parseDate, startOfDay } from '../../../state/mock/dates';
 import { ExpiryCell, PackBadge, ParcCell, StatusCell, frDate, frDateShort, frIsoDate, hasPacks, initials } from './cells';
 
 type Tab = 'clients' | 'equipements' | 'infos';
+type EquipmentExpiryFilter = '' | 'expired' | 'soon' | 'later' | 'none';
 
 type Props = {
   info: ClientInfo | null;
@@ -42,6 +46,7 @@ type Props = {
 };
 
 const EQ_PREVIEW = 8;
+const normalizeEquipmentSearch = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
 /**
  * Fiche client en panneau latéral : la liste reste visible derrière,
@@ -65,6 +70,9 @@ export function ClientDrawer({
   const isReseller = info?.client.type === 'Revendeur';
   const [tab, setTab] = useState<Tab>('equipements');
   const [showAllEq, setShowAllEq] = useState(false);
+  const [equipmentQuery, setEquipmentQuery] = useState('');
+  const [equipmentPack, setEquipmentPack] = useState('');
+  const [equipmentExpiry, setEquipmentExpiry] = useState<EquipmentExpiryFilter>('');
   const closeRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLElement>(null);
   const lastFocus = useRef<HTMLElement | null>(null);
@@ -74,6 +82,9 @@ export function ClientDrawer({
     if (!info) return;
     setTab(isReseller ? 'clients' : 'equipements');
     setShowAllEq(false);
+    setEquipmentQuery('');
+    setEquipmentPack('');
+    setEquipmentExpiry('');
   }, [info?.client.id, isReseller]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -92,6 +103,7 @@ export function ClientDrawer({
   }, [!!info]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const packName = useMemo(() => new Map((info?.packs ?? []).map((p) => [p.packId, p.name])), [info]);
+  const clientsByName = useMemo(() => new Map(subClients.map((client) => [client.client.name, client])), [subClients]);
 
   if (!info) return null;
   const c = info.client;
@@ -103,8 +115,34 @@ export function ClientDrawer({
     if (hours <= connHours) return { label: 'Connecté', family: 'success', on: true };
     return { label: `Hors ligne · ${frDateShort(last, asOf).toLowerCase()}`, family: 'warning', on: false };
   };
-  const eqs = [...info.equipments].sort((a, b) => Number(eqState(a).on) - Number(eqState(b).on));
-  const eqShown = showAllEq ? eqs : eqs.slice(0, EQ_PREVIEW);
+  const eqs = info.equipments.map((e) => {
+    const equipmentClient = e.client === c.name ? info : clientsByName.get(e.client);
+    const assignment = equipmentClient?.client.packs.find((pack) => pack.packId === e.packId);
+    const name = assignment && (equipmentClient?.packs.find((pack) => pack.packId === assignment.packId)?.name ?? `Pack ${assignment.packId}`);
+    return { e, st: eqState(e), assignment, name, expiry: assignment?.expiresAt || equipmentClient?.client.expiry };
+  }).sort((a, b) => Number(a.st.on) - Number(b.st.on));
+  const equipmentPackOptions = new Map<number, string>();
+  for (const { assignment, name } of eqs) {
+    if (assignment && name) equipmentPackOptions.set(assignment.packId, name);
+  }
+
+  const search = normalizeEquipmentSearch(equipmentQuery.trim());
+  const today = startOfDay(asOf);
+  const expiryLimit = addDays(today, expiryWindow);
+  const eqFiltered = eqs.filter(({ e, assignment, expiry }) => {
+    if (search && ![e.serial, e.type, e.equipmentType, e.car, e.client].some((value) => value && normalizeEquipmentSearch(value).includes(search))) return false;
+    if (equipmentPack && (assignment ? String(assignment.packId) : 'none') !== equipmentPack) return false;
+    if (!equipmentExpiry) return true;
+
+    const parsed = parseDate(expiry);
+    if (!parsed || equipmentExpiry === 'none') return equipmentExpiry === 'none' && !parsed;
+    const day = startOfDay(parsed);
+    if (equipmentExpiry === 'expired') return day < today;
+    if (equipmentExpiry === 'soon') return day >= today && day <= expiryLimit;
+    return day > expiryLimit;
+  });
+  const eqShown = showAllEq ? eqFiltered : eqFiltered.slice(0, EQ_PREVIEW);
+  const hasEquipmentFilters = Boolean(search || equipmentPack || equipmentExpiry);
 
   const tabs: Array<{ id: Tab; label: string; count?: number }> = [
     ...(isReseller ? [{ id: 'clients' as Tab, label: 'Ses clients', count: subClients.length }] : []),
@@ -257,28 +295,93 @@ export function ClientDrawer({
                   <p className="py-6 text-center text-small text-text-muted">Aucun équipement affecté à ce client.</p>
                 ) : (
                   <>
-                    <ul className="divide-y divide-border rounded-card border border-border">
-                      {eqShown.map((e) => {
-                        const st = eqState(e);
-                        return (
-                          <li key={e.id} className="flex items-center gap-3 px-3 py-2.5">
-                            <Cpu size={16} className="shrink-0 text-text-muted" aria-hidden="true" />
-                            <div className="min-w-0 flex-1">
-                              <p className="truncate font-mono text-small text-text">{e.serial}</p>
-                              <p className="truncate text-mention text-text-muted">
-                                {info.client.reseller === 'Tunav' && !isReseller ? (e.packId != null && packName.get(e.packId)) || 'Sans pack' : 'Équipement'}
-                                {e.car ? ` · ${e.car}` : ''}
-                                {isReseller && e.client ? ` · ${e.client}` : ''}
-                              </p>
+                    <fieldset className="mb-3 grid min-w-0 grid-cols-2 gap-2">
+                      <legend className="sr-only">Filtres des équipements</legend>
+                      <div className="relative col-span-2">
+                        <Search size={16} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-text-muted" aria-hidden="true" />
+                        <Input
+                          id="client-equipment-search"
+                          type="search"
+                          aria-label="Rechercher un équipement"
+                          placeholder="IMEI, type, immatriculation…"
+                          value={equipmentQuery}
+                          onChange={(e) => setEquipmentQuery(e.target.value)}
+                          className="pl-8"
+                        />
+                      </div>
+                      <Field label="Pack" htmlFor="client-equipment-pack" className="min-w-0">
+                        <Select id="client-equipment-pack" value={equipmentPack} onChange={(e) => setEquipmentPack(e.target.value)}>
+                          <option value="">Tous les packs</option>
+                          {[...equipmentPackOptions.entries()].sort((a, b) => a[1].localeCompare(b[1], 'fr')).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+                          {eqs.some(({ assignment }) => !assignment) && <option value="none">Sans pack</option>}
+                        </Select>
+                      </Field>
+                      <Field label="Échéance" htmlFor="client-equipment-expiry" className="min-w-0">
+                        <Select id="client-equipment-expiry" value={equipmentExpiry} onChange={(e) => setEquipmentExpiry(e.target.value as EquipmentExpiryFilter)}>
+                          <option value="">Toutes</option>
+                          <option value="expired">Dépassées</option>
+                          <option value="soon">Sous {expiryWindow} jours</option>
+                          <option value="later">Après {expiryWindow} jours</option>
+                          <option value="none">Sans échéance</option>
+                        </Select>
+                      </Field>
+                    </fieldset>
+                    <div className={hasEquipmentFilters ? 'mb-2 flex items-center justify-between gap-2' : 'sr-only'}>
+                      <span role="status" className="text-mention text-text-muted">
+                        {eqFiltered.length} équipement{eqFiltered.length === 1 ? '' : 's'}
+                      </span>
+                      {hasEquipmentFilters && (
+                        <Button
+                          size="compact"
+                          variant="ghost"
+                          onClick={() => {
+                            setEquipmentQuery('');
+                            setEquipmentPack('');
+                            setEquipmentExpiry('');
+                            document.getElementById('client-equipment-search')?.focus();
+                          }}
+                        >
+                          Réinitialiser
+                        </Button>
+                      )}
+                    </div>
+                    {eqShown.length > 0 ? (
+                      <ul aria-label="Liste des équipements" className="divide-y divide-border rounded-card border border-border">
+                        {eqShown.map(({ e, st, assignment, name, expiry }) => (
+                          <li key={e.id} className="space-y-2.5 px-3 py-3">
+                            <div className="flex flex-wrap items-start gap-2">
+                              <Cpu size={16} className="mt-0.5 shrink-0 text-text-muted" aria-hidden="true" />
+                              <div className="min-w-[8rem] flex-1">
+                                <p className="break-all font-mono text-small font-semibold text-text">{e.serial}</p>
+                                <p className="text-mention text-text-muted">
+                                  {e.equipmentType ?? e.type}
+                                  {e.car && e.car !== 'Unassigned' ? ` · ${e.car}` : ''}
+                                  {isReseller && e.client ? ` · ${e.client}` : ''}
+                                </p>
+                              </div>
+                              <StatusTag label={st.label} family={st.family} icon={st.on ? Wifi : WifiOff} />
                             </div>
-                            <StatusTag label={st.label} family={st.family} icon={st.on ? Wifi : WifiOff} />
+                            <dl className="grid grid-cols-2 gap-3 rounded-control bg-surface-muted px-2.5 py-2">
+                              <div className="min-w-0">
+                                <dt className="text-mention text-text-muted">Pack</dt>
+                                <dd className="break-words text-small font-medium text-text">{name ?? 'Sans pack'}</dd>
+                              </div>
+                              <div>
+                                <dt className="text-mention text-text-muted">{assignment?.expiresAt ? 'Échéance du pack' : expiry ? 'Échéance du client' : 'Échéance'}</dt>
+                                <dd className="font-mono text-small text-text">
+                                  {expiry ? <time dateTime={expiry}>{frIsoDate(expiry)}</time> : '—'}
+                                </dd>
+                              </div>
+                            </dl>
                           </li>
-                        );
-                      })}
-                    </ul>
-                    {eqs.length > EQ_PREVIEW && (
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="rounded-card border border-border px-3 py-6 text-center text-small text-text-muted">Aucun équipement ne correspond aux filtres.</p>
+                    )}
+                    {eqFiltered.length > EQ_PREVIEW && (
                       <Button variant="ghost" size="compact" className="mt-2" onClick={() => setShowAllEq((v) => !v)}>
-                        {showAllEq ? 'Afficher moins' : `Afficher les ${eqs.length} équipements`}
+                        {showAllEq ? 'Afficher moins' : `Afficher les ${eqFiltered.length} équipements`}
                       </Button>
                     )}
                   </>
