@@ -36,7 +36,11 @@ import {
   ChevronsRight,
   Wifi,
   WifiOff,
+  List,
+  PanelLeftOpen,
+  PanelLeftClose,
 } from 'lucide-react';
+import { CompactFleetList } from './CompactFleetList';
 import { Vehicle, type VehicleStatus } from '../types';
 import { motion, AnimatePresence } from 'framer-motion';
 import { DateTimeRangePicker } from './DateTimeRangePicker';
@@ -133,6 +137,10 @@ interface VehicleListPanelProps {
   onFocusVehicleOnMap?: (vehicle: Vehicle, zoom?: number) => void;
   /** Row click in Suivi général: zoom on the vehicle and show its small card on the map */
   onPreviewVehicle?: (vehicle: Vehicle) => void;
+  onOpenVehicleDetails?: (vehicle: Vehicle) => void;
+  onStatusFilterChange?: (filter: Set<VehicleStatus>) => void;
+  onTableOpen?: () => void;
+  forceTable?: boolean;
   onShowTrajectoryTrack?: (path: [number, number][]) => void;
   /** Trajectory table: highlight a stop / segment / chart point on the map */
   onTrajectoryFocus?: (focus: TrajectoryFocus | null) => void;
@@ -645,6 +653,10 @@ export function VehicleListPanel({
   isAdmin = true,
   onFocusVehicleOnMap,
   onPreviewVehicle,
+  onOpenVehicleDetails,
+  onStatusFilterChange,
+  onTableOpen,
+  forceTable = false,
   onShowTrajectoryTrack,
   onClearTrajectoryTrack,
   onOpenDetailedReport,
@@ -658,6 +670,17 @@ export function VehicleListPanel({
   trajectoryColors,
   onFitMapToPoints,
 }: VehicleListPanelProps) {
+  const [showTable, setShowTable] = useState(false);
+  const compact = !showTable && !forceTable;
+  const [fleetQuery, setFleetQuery] = useState('');
+  const fleetMatches = useMemo(() => {
+    const query = fold(fleetQuery).replace(/\s+/g, '');
+    if (!query) return vehicles;
+    return vehicles.filter((v) =>
+      [v.matricule, v.name, v.location, v.driver, v.departmentId]
+        .some((value) => value && fold(value).replace(/\s+/g, '').includes(query))
+    );
+  }, [vehicles, fleetQuery]);
   const [width, setWidth] = useState(() =>
     typeof window !== 'undefined'
       ? Math.min(800, Math.round(window.innerWidth * 0.9))
@@ -715,6 +738,17 @@ export function VehicleListPanel({
   const [tableSearch, setTableSearch] = useState('');
 
   const panelRef = useRef<HTMLDivElement>(null);
+  // Mode switches replace the activating button. Keep keyboard focus in this panel.
+  const pendingFocus = useRef<string | null>(null);
+  useEffect(() => {
+    if (!pendingFocus.current) return;
+    panelRef.current?.querySelector<HTMLButtonElement>(pendingFocus.current)?.focus({ preventScroll: true });
+    pendingFocus.current = null;
+  }, [compact, isCollapsed]);
+  const togglePanel = () => {
+    pendingFocus.current = '[data-tour="panel-toggle"]';
+    onToggleCollapse?.();
+  };
   const vehicleDropdownRef = useRef<HTMLDivElement>(null);
   const alertDropdownRef = useRef<HTMLDivElement>(null);
   const columnSettingsRef = useRef<HTMLDivElement>(null);
@@ -821,7 +855,7 @@ export function VehicleListPanel({
   useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
       if (!isResizing) return;
-      const newWidth = e.clientX;
+      const newWidth = e.clientX - (panelRef.current?.getBoundingClientRect().left ?? 0);
       if (newWidth >= 600 && newWidth <= 1200) setWidth(newWidth);
     };
     const handleMouseUp = () => setIsResizing(false);
@@ -970,6 +1004,12 @@ export function VehicleListPanel({
 
   useEffect(() => {
     if (!onFilteredVehicleIdsChange || !applied) return;
+    // The compact list searches the complete fleet independently of the table's saved scope.
+    // ClientApp applies its shared status filter to these search results.
+    if (compact) {
+      onFilteredVehicleIdsChange(fleetMatches === vehicles ? null : fleetMatches.map((v) => v.id));
+      return;
+    }
     const hasScope =
       applied.vehicleIds.size > 0 ||
       applied.departments.size > 0 ||
@@ -979,7 +1019,7 @@ export function VehicleListPanel({
       return;
     }
     onFilteredVehicleIdsChange(getFilteredVehicleIds(tableRows));
-  }, [applied, tableRows, onFilteredVehicleIdsChange, activeAction, connectionFilter]);
+  }, [applied, tableRows, onFilteredVehicleIdsChange, activeAction, connectionFilter, compact, fleetMatches, vehicles]);
 
   const rowsByGroup = useMemo(() => {
     if (!groupByColumnId) return null;
@@ -1052,7 +1092,7 @@ export function VehicleListPanel({
 
   useEffect(() => {
     if (!onTrajectoryLayersChange) return;
-    if (activeAction !== 'trajectoire' && activeAction !== 'stop_circulation') {
+    if (compact || (activeAction !== 'trajectoire' && activeAction !== 'stop_circulation')) {
       onTrajectoryLayersChange([], null);
       return;
     }
@@ -1096,10 +1136,10 @@ export function VehicleListPanel({
       });
     });
     onTrajectoryLayersChange(layers, activeAction);
-  }, [activeAction, trajVehicleOrder, hiddenTrajVehicles, soloVehicleId, vehicleById, onTrajectoryLayersChange, fleetAlertRows]);
+  }, [activeAction, trajVehicleOrder, hiddenTrajVehicles, soloVehicleId, vehicleById, onTrajectoryLayersChange, fleetAlertRows, compact]);
 
   // Stop & Circulation: frame all displayed vehicles when the tab opens or the selection changes
-  const stopRunFitKey = activeAction === 'stop_circulation' ? trajVehicleOrder.join(',') : '';
+  const stopRunFitKey = !compact && activeAction === 'stop_circulation' ? trajVehicleOrder.join(',') : '';
   useEffect(() => {
     if (!stopRunFitKey || !onFitMapToPoints) return;
     const points: [number, number][] = [];
@@ -1931,28 +1971,44 @@ export function VehicleListPanel({
   return (
     <div
       ref={panelRef}
+      data-compact-fleet={compact && !isCollapsed ? '' : undefined}
       style={{
-        width: isCollapsed ? '0px' : isDesktop ? `${width}px` : '100%',
+        width: isCollapsed ? '0px' : !isDesktop ? '100%' : compact ? '336px' : `${width}px`,
       }}
-      className="h-full flex flex-col bg-white/95 backdrop-blur-md border-r border-slate-200/50 flex-shrink-0 relative transition-all duration-300 shadow-2xl min-w-0 w-full max-w-full"
+      className={`relative flex h-full min-w-0 max-w-full shrink-0 flex-col ${isCollapsed ? 'pointer-events-none' : 'pointer-events-auto border-r border-[#DCE3EF] bg-white shadow-[4px_0_12px_rgba(15,27,61,0.06)]'}`}
     >
-      {onToggleCollapse && (
+      {onToggleCollapse && isCollapsed && (
         <button
           type="button"
-          onClick={onToggleCollapse}
+          onClick={togglePanel}
           data-tour="panel-toggle"
-          aria-label={isCollapsed ? 'Afficher le tableau' : 'Masquer le tableau'}
-          className="absolute -right-3 top-1/2 -translate-y-1/2 z-40 w-6 h-12 bg-white/95 backdrop-blur-sm hover:bg-white border border-slate-200 rounded-r-lg flex items-center justify-center transition-colors shadow-lg"
+          aria-label={compact ? 'Afficher les véhicules' : 'Afficher le tableau'}
+          title={compact ? 'Afficher les véhicules' : 'Afficher le tableau'}
+          className="pointer-events-auto absolute left-0 top-1/2 -translate-y-1/2 z-40 w-11 lg:w-8 h-12 bg-white text-[#0848FE] hover:bg-[#F2F6FF] border border-[#DCE3EF] rounded-r-lg flex items-center justify-center shadow-md"
         >
-          {isCollapsed ? (
-            <ChevronRight className="w-4 h-4 text-slate-600" />
-          ) : (
-            <ChevronLeft className="w-4 h-4 text-slate-600" />
-          )}
+          <PanelLeftOpen size={18} />
         </button>
       )}
 
-      {!isCollapsed && (
+      {!isCollapsed && compact && (
+        <CompactFleetList
+          vehicles={fleetMatches}
+          selectedVehicleId={selectedVehicleId}
+          onOpenVehicle={onOpenVehicleDetails ?? onPreviewVehicle ?? onSelectVehicle}
+          query={fleetQuery}
+          onQuery={setFleetQuery}
+          statusFilter={statusFilter}
+          onStatusFilterChange={onStatusFilterChange}
+          onCollapse={onToggleCollapse && togglePanel}
+          onShowTable={(action) => {
+            pendingFocus.current = action ? `[data-tour="tab-${action}"]` : '[data-fleet-mode-toggle]';
+            onTableOpen?.();
+            if (action && action !== activeAction) selectAction(action);
+            setShowTable(true);
+          }}
+        />
+      )}
+      {!isCollapsed && !compact && (
         <>
           <DndContext
             sensors={sensors}
@@ -1962,6 +2018,23 @@ export function VehicleListPanel({
             <div className="fiq-font shrink-0 border-b border-[#E3E9F4] bg-white overflow-visible relative z-20">
               {/* Navigation entre les vues — onglets pleine largeur, soulignés */}
               <nav aria-label="Vues du suivi" data-tour="tabs" className="fiq-font flex border-b border-[#E3E9F4] px-1">
+                {!forceTable && (
+                  <button
+                    type="button"
+                    data-fleet-mode-toggle
+                    title="Revenir à la liste des véhicules"
+                    aria-label="Revenir à la liste des véhicules"
+                    onClick={() => {
+                      pendingFocus.current = '[data-fleet-mode-toggle]';
+                      onTrajectoryFocus?.(null);
+                      setShowTable(false);
+                    }}
+                    className="inline-flex h-11 min-w-11 items-center justify-center gap-2 px-2 text-xs font-semibold text-[#0848FE] hover:bg-[#F2F6FF]"
+                  >
+                    <List size={17} />
+                    {panelW >= 720 && 'Liste'}
+                  </button>
+                )}
                 {TAB_ACTIONS.map((tab) => {
                   const active = activeAction === tab.id;
                   const Icon = tab.icon;
@@ -2003,10 +2076,22 @@ export function VehicleListPanel({
                     <span aria-hidden className="absolute left-3 right-3 -bottom-px h-[3px] rounded-t-full bg-[#2F6BFF]" />
                   </span>
                 )}
+                {onToggleCollapse && (
+                  <button
+                    type="button"
+                    onClick={togglePanel}
+                    data-tour="panel-toggle"
+                    aria-label="Masquer le tableau"
+                    title="Masquer le tableau"
+                    className="inline-flex h-11 w-11 items-center justify-center text-[#5B6B8C] hover:bg-[#F2F6FF] hover:text-[#0848FE]"
+                  >
+                    <PanelLeftClose size={17} />
+                  </button>
+                )}
               </nav>
               <div className="px-3 py-2 flex flex-col gap-1.5 overflow-visible">
-                {/* Une seule ligne — filtres, recherche, regroupement, exports */}
-                <div className="w-full flex flex-nowrap items-center gap-1.5">
+                {/* Les filtres passent à la ligne sur les petits écrans. */}
+                <div className="w-full flex flex-wrap items-center gap-1.5">
                   <div
                     data-tour="filter-vehicles"
                     className="order-2 relative flex-[1_1_170px] min-w-[118px] max-w-[260px]"
@@ -2592,7 +2677,7 @@ export function VehicleListPanel({
                           disabled={disabled}
                           title={item.unavailableReason ?? undefined}
                           onClick={() =>
-                            handleMenuAction(item.id, openMenu!.vehicleId)
+                            openMenu && handleMenuAction(item.id, openMenu.vehicleId)
                           }
                           className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl transition-colors text-left group ${
                             disabled ? 'cursor-not-allowed' : 'hover:bg-[#F0F5FF]'

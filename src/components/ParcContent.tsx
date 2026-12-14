@@ -30,10 +30,10 @@ import {
   Settings,
   ArrowUp,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  X } from
-'lucide-react';
+  PanelLeftClose,
+  PanelLeftOpen,
+} from 'lucide-react';
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from './ui/sheet';
 import { useFilterManager } from '../hooks/useFilterManager';
 import { FilterManager } from './FilterManager';
 import { SaveFilterModal } from './SaveFilterModal';
@@ -192,7 +192,8 @@ export function ParcContent({
   /** Open directly on a sub-module (e.g. 'maintenance', 'documents') */
   initialMenu?: string | null;
 } = {}) {
-  const [selectedMenu, setSelectedMenu] = useState<string | null>(initialMenu);
+  const [selectedMenu, setSelectedMenu] = useState(initialMenu ?? 'vehicles');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [dateDebut, setDateDebut] = useState('');
   const [dateFin, setDateFin] = useState('');
@@ -246,17 +247,17 @@ export function ParcContent({
     {
       id: 'clients',
       icon: CreditCard,
-      label: 'Gestion des clients'
+      label: 'Clients'
     },
     {
       id: 'drivers',
       icon: Users,
-      label: 'Gestion de chauffeurs'
+      label: 'Chauffeurs'
     },
     {
       id: 'vehicles',
       icon: Car,
-      label: 'Gestion de véhicules'
+      label: 'Véhicules'
     },
     {
       id: 'rental',
@@ -272,59 +273,59 @@ export function ParcContent({
     {
       id: 'maintenance',
       icon: Wrench,
-      label: 'Gestion de maintenance'
+      label: 'Maintenance'
     },
     {
       id: 'tires',
       icon: Gauge,
-      label: 'Gestion des pneus'
+      label: 'Pneus'
     },
     {
       id: 'incidents',
       icon: AlertCircle,
-      label: 'Gestion des sinistres'
+      label: 'Sinistres'
     },
     {
       id: 'missions',
       icon: Calendar,
-      label: 'Gestion des visites/missions'
+      label: 'Visites et missions'
     },
     {
       id: 'coupons',
       icon: Ticket,
-      label: 'Gestion des coupons'
+      label: 'Coupons'
     },
     {
       id: 'documents',
       icon: FileText,
-      label: 'Gestion de documents'
+      label: 'Documents'
     }]
 
   },
   {
     id: 'stocks',
-    label: 'Stocks Achats',
+    label: 'Stocks et achats',
     items: [
     {
       id: 'suppliers',
       icon: ShoppingCart,
-      label: 'Gestion des fournisseurs'
+      label: 'Fournisseurs'
     },
     {
       id: 'inventory',
       icon: Server,
-      label: 'Gestion des articles et du stock'
+      label: 'Articles et stock'
     },
     {
       id: 'invoices',
       icon: Package,
-      label: 'Gestion Pièces commerciales'
+      label: 'Pièces commerciales'
     }]
 
   },
   {
     id: 'statistique',
-    label: 'Statistique',
+    label: 'Statistiques',
     items: [
     {
       id: 'expenses',
@@ -333,33 +334,6 @@ export function ParcContent({
     }]
 
   }];
-
-  const renderContent = () => {
-    if (!selectedMenu) {
-      return (
-        <div className="flex items-center justify-center h-full">
-          <div className="text-center">
-            <div className="inline-flex items-center justify-center w-24 h-24 bg-slate-200 rounded-2xl mb-6">
-              <Car className="w-12 h-12 text-slate-400" strokeWidth={1.5} />
-            </div>
-            <h1 className="text-2xl font-semibold text-slate-700 mb-2">
-              Gestion du Parc
-            </h1>
-            <p className="text-slate-500">
-              Sélectionnez une option dans le menu pour commencer
-            </p>
-          </div>
-        </div>);
-
-    }
-    return (
-      <div className="h-full flex flex-col">
-        <div className="flex-1 overflow-y-auto">
-          {renderMenuContent(selectedMenu)}
-        </div>
-      </div>);
-
-  };
   const renderMenuContent = (menuId: string) => {
     switch (menuId) {
       case 'drivers':
@@ -408,188 +382,83 @@ export function ParcContent({
 
     }
   };
-  return (
-    <div className="flex h-full relative">
-      {/* Mobile Overlay */}
-      <AnimatePresence>
-        {isSidebarOpen &&
-        <motion.div
-          initial={{
-            opacity: 0
-          }}
-          animate={{
-            opacity: 1
-          }}
-          exit={{
-            opacity: 0
-          }}
-          onClick={() => setIsSidebarOpen(false)}
-          className="fixed inset-0 bg-black/50 z-40 lg:hidden" />
-
-        }
-      </AnimatePresence>
-
-      {/* Sidebar */}
-      <AnimatePresence>
-        {isSidebarOpen &&
-        <motion.div
-          initial={{
-            x: -256
-          }}
-          animate={{
-            x: 0
-          }}
-          exit={{
-            x: -256
-          }}
-          transition={{
-            type: 'spring',
-            damping: 25,
-            stiffness: 200
-          }}
-          className="relative w-64 bg-slate-800 flex flex-col flex-shrink-0 text-slate-200 font-sans fixed lg:relative h-full z-50 lg:z-auto">
-          
-            <div className="flex items-center justify-between gap-2 border-b border-slate-700/80 px-3 py-3">
-              <div className="flex min-w-0 items-center gap-2">
-                <Car className="h-4 w-4 shrink-0 text-slate-300" />
-                <h2 className="truncate text-xs font-bold uppercase tracking-wider text-slate-200">
-                  Gestion du Parc
-                </h2>
-              </div>
-              {/* Mobile only — close overlay menu */}
-              <button
-                type="button"
-                onClick={() => setIsSidebarOpen(false)}
-                className="shrink-0 rounded-md p-1.5 text-slate-400 transition-colors hover:bg-slate-700 hover:text-white lg:hidden"
-                title="Fermer le menu"
-                aria-label="Fermer le menu"
-              >
-                <X className="h-4 w-4" />
+  const currentItem = parcMenuGroups.flatMap(group => group.items).find(item => item.id === selectedMenu);
+  const menu = (
+    <nav aria-label="Rubriques du parc" className="flex min-h-0 flex-1 flex-col text-text [&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:-outline-offset-2 [&_button:focus-visible]:outline-primary">
+      <div className="flex-1 overflow-y-auto px-2 pb-2">
+        {parcMenuGroups.map(group => {
+          const expanded = expandedGroups.has(group.id);
+          return (
+            <div key={group.id} className="pt-1">
+              <button type="button" aria-expanded={expanded} onClick={() => toggleGroup(group.id)}
+                className="flex min-h-11 w-full items-center justify-between rounded-control px-2.5 text-overline uppercase text-text-muted hover:bg-primary-50 hover:text-primary lg:min-h-8">
+                {group.label}
+                <ChevronDown aria-hidden size={15} className={expanded ? '' : '-rotate-90'} />
               </button>
-            </div>
-
-            {/* Edge toggle — milieu du bord droit (desktop) */}
-            <button
-              type="button"
-              onClick={() => setIsSidebarOpen(false)}
-              className="absolute right-0 top-1/2 z-[60] hidden h-12 w-5 -translate-y-1/2 translate-x-1/2 items-center justify-center rounded-full border border-slate-600/80 bg-slate-800 text-slate-300 shadow-md transition-colors hover:border-blue-500 hover:bg-slate-700 hover:text-white lg:inline-flex"
-              title="Masquer le menu"
-              aria-label="Masquer le menu"
-            >
-              <ChevronLeft className="h-3.5 w-3.5" strokeWidth={2.5} />
-            </button>
-
-            <div
-              className="flex-1 overflow-y-auto py-2 scrollbar-hide"
-              style={{
-                scrollbarWidth: 'none',
-                msOverflowStyle: 'none',
-              }}
-            >
-              {parcMenuGroups.map((group) => {
-                const isExpanded = expandedGroups.has(group.id);
+              {expanded && group.items.map(({ id, label, icon: Icon }) => {
+                const active = selectedMenu === id;
                 return (
-                  <div key={group.id}>
-                    <button
-                      type="button"
-                      onClick={() => toggleGroup(group.id)}
-                      className="group flex w-full items-center justify-between px-4 py-2.5 text-left transition-colors hover:bg-slate-700/50"
-                    >
-                      <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                        {group.label}
-                      </span>
-                      <motion.div
-                        animate={{ rotate: isExpanded ? 180 : 0 }}
-                        transition={{ duration: 0.2 }}
-                      >
-                        <ChevronDown className="h-4 w-4 text-slate-400" />
-                      </motion.div>
-                    </button>
-
-                    <AnimatePresence>
-                      {isExpanded && (
-                        <motion.div
-                          initial={{ height: 0, opacity: 0 }}
-                          animate={{ height: 'auto', opacity: 1 }}
-                          exit={{ height: 0, opacity: 0 }}
-                          transition={{ duration: 0.2 }}
-                          className="overflow-hidden"
-                        >
-                          {group.items.map((item) => {
-                            const Icon = item.icon;
-                            const isActive = selectedMenu === item.id;
-                            return (
-                              <button
-                                key={item.id}
-                                type="button"
-                                onClick={() => {
-                                  setSelectedMenu(item.id);
-                                  if (window.innerWidth < 1024) {
-                                    setIsSidebarOpen(false);
-                                  }
-                                }}
-                                className={`group flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors ${
-                                  isActive
-                                    ? 'bg-blue-600 text-white'
-                                    : 'text-slate-300 hover:bg-slate-700'
-                                }`}
-                              >
-                                <Icon
-                                  className={`h-4 w-4 flex-shrink-0 ${
-                                    isActive
-                                      ? 'text-white'
-                                      : 'text-slate-400 group-hover:text-slate-200'
-                                  }`}
-                                />
-                                <span
-                                  className={`text-sm ${
-                                    isActive
-                                      ? 'font-medium text-white'
-                                      : 'group-hover:text-white'
-                                  }`}
-                                >
-                                  {item.label}
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
-                  </div>
+                  <button key={id} type="button" aria-current={active ? 'page' : undefined}
+                    onClick={() => {
+                      setSelectedMenu(id);
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`flex min-h-11 w-full items-center gap-3 rounded-control px-3 text-start text-small transition-colors lg:min-h-9 ${
+                      active ? 'bg-primary-50 font-semibold text-primary' : 'hover:bg-primary-50 hover:text-primary'
+                    }`}>
+                    <Icon size={17} aria-hidden className="shrink-0" />
+                    {label}
+                    {active && <span className="ms-auto size-1.5 shrink-0 rounded-full bg-primary" />}
+                  </button>
                 );
               })}
             </div>
+          );
+        })}
+      </div>
+      <div className="border-t border-neutral-200 p-2">
+        <button type="button" onClick={() => {
+          setMobileMenuOpen(false);
+          setIsSettingsModalOpen(true);
+        }} className="flex min-h-11 w-full items-center gap-3 rounded-control px-3 text-small font-medium hover:bg-primary-50 hover:text-primary">
+          <Settings size={17} aria-hidden />Paramètres
+        </button>
+      </div>
+    </nav>
+  );
 
-            <div className="border-t border-slate-700/80 p-2">
-              <button
-                type="button"
-                onClick={() => setIsSettingsModalOpen(true)}
-                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-sm text-slate-300 transition-colors hover:bg-slate-700 hover:text-white"
-                title="Paramètres"
-              >
-                <Settings className="h-4 w-4 text-slate-400" />
-                <span>Paramètres</span>
-              </button>
-            </div>
-          </motion.div>
-        }
-      </AnimatePresence>
-
-      <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-slate-50">
-        {/* Réouvrir le menu — pastille flottante au milieu du bord gauche (pas de barre blanche) */}
-        {!isSidebarOpen && (
-          <button
-            type="button"
-            onClick={() => setIsSidebarOpen(true)}
-            className="absolute left-0 top-1/2 z-40 inline-flex h-12 w-5 -translate-y-1/2 items-center justify-center rounded-r-full border border-l-0 border-slate-300 bg-slate-800 text-slate-200 shadow-md transition-colors hover:border-blue-500 hover:bg-slate-700 hover:text-white"
-            title="Afficher le menu"
-            aria-label="Afficher le menu"
-          >
-            <ChevronRight className="h-3.5 w-3.5" strokeWidth={2.5} />
+  return (
+    <div className="flex h-full min-w-0 bg-surface-page font-sans">
+      <aside className="hidden shrink-0 flex-col border-e border-neutral-200 bg-white lg:flex">
+        <div className="flex h-12 shrink-0 items-center justify-between border-b border-neutral-200 px-1">
+          {isSidebarOpen && <h2 className="ps-4 text-body font-semibold text-text">Mon parc</h2>}
+          <button type="button" aria-expanded={isSidebarOpen}
+            title={isSidebarOpen ? 'Masquer le menu du parc' : 'Afficher le menu du parc'}
+            aria-label={isSidebarOpen ? 'Masquer le menu du parc' : 'Afficher le menu du parc'}
+            onClick={() => setIsSidebarOpen(open => !open)}
+            className="flex size-10 items-center justify-center rounded-control text-text-muted hover:bg-primary-50 hover:text-primary focus-visible:outline-primary">
+            {isSidebarOpen ? <PanelLeftClose size={18} /> : <PanelLeftOpen size={18} />}
           </button>
-        )}
-        <div className="min-h-0 flex-1 overflow-hidden">{renderContent()}</div>
+        </div>
+        {isSidebarOpen && <div className="flex min-h-0 w-[242px] flex-1 flex-col">{menu}</div>}
+      </aside>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
+          <SheetTrigger asChild>
+            <button type="button" aria-label="Afficher le menu du parc"
+              className="flex h-11 shrink-0 items-center gap-2 border-b border-neutral-200 bg-white px-4 text-small font-medium text-primary focus-visible:outline-primary lg:hidden">
+              <PanelLeftOpen size={18} aria-hidden />Mon parc
+              <span className="ms-auto truncate text-text">{currentItem?.label}</span>
+              <ChevronDown size={16} aria-hidden />
+            </button>
+          </SheetTrigger>
+          <SheetContent side="left" aria-describedby={undefined}
+            className="w-[min(300px,90vw)] bg-white [&>button]:right-1 [&>button]:top-1 [&>button]:p-3.5 [&>button]:text-text [&>button]:hover:bg-primary-50">
+            <SheetTitle className="border-b border-neutral-200 px-5 py-4 text-body text-text">Mon parc</SheetTitle>
+            {menu}
+          </SheetContent>
+        </Sheet>
+        <div className="min-h-0 flex-1 overflow-auto">{renderMenuContent(selectedMenu)}</div>
       </div>
 
       <FuelPriceSettingsModal
@@ -1108,16 +977,14 @@ function VehiclesContent() {
   };
 
   return (
-    <div className="h-full overflow-y-auto p-4">
-      <div className="space-y-6">
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-2xl font-bold text-slate-800">
-              Gestion des Véhicules
-            </h1>
-            <p className="text-sm text-slate-500 mt-1">
-              Gérez votre flotte de véhicules
-            </p>
+    <div className="h-full overflow-y-auto p-3 sm:p-5">
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-h3 font-semibold text-text">Véhicules</h2>
+            <span className="rounded-control bg-primary-100 px-2 py-0.5 text-small font-semibold tabular-nums text-primary-active">
+              {totalItems}
+            </span>
           </div>
           <button
             type="button"
@@ -1125,15 +992,15 @@ function VehiclesContent() {
               setEditing(null);
               setModalOpen(true);
             }}
-            className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors"
+            className="flex min-h-11 items-center gap-2 rounded-control bg-primary px-3 text-small font-medium text-white hover:bg-primary-hover sm:min-h-10"
           >
             <Plus className="w-4 h-4" />
             Ajouter un véhicule
           </button>
         </div>
-        <div className="bg-white rounded-xl shadow-sm border border-slate-200">
-          <div className="p-4 border-b border-slate-200 flex items-center justify-between">
-            <div className="relative flex-1 max-w-md">
+        <div className="rounded-card border border-neutral-200 bg-white shadow-card">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-200 p-3">
+            <div className="relative min-w-0 basis-full sm:max-w-md sm:flex-1">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
               <input
                 type="text"
@@ -1142,21 +1009,22 @@ function VehiclesContent() {
                   setSearchTerm(e.target.value);
                   setCurrentPage(1);
                 }}
-                placeholder="Rechercher un véhicule..."
-                className="w-full pl-10 pr-4 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                aria-label="Rechercher un véhicule"
+                placeholder="Rechercher un véhicule…"
+                className="h-11 w-full rounded-control border border-border-strong pl-10 pr-4 text-small focus:outline-primary sm:h-10"
               />
             </div>
             <div className="flex gap-2">
               <button
                 type="button"
-                className="flex items-center gap-2 px-3 py-2 text-slate-600 hover:bg-slate-50 border border-slate-200 rounded-lg text-sm"
+                className="flex min-h-11 items-center gap-2 rounded-control border border-neutral-200 px-3 text-small text-text hover:bg-primary-50 sm:min-h-10"
               >
                 <Filter className="w-4 h-4" />
                 Filtrer
               </button>
               <button
                 type="button"
-                className="flex items-center gap-2 px-3 py-2 text-slate-600 hover:bg-slate-50 border border-slate-200 rounded-lg text-sm"
+                className="flex min-h-11 items-center gap-2 rounded-control border border-neutral-200 px-3 text-small text-text hover:bg-primary-50 sm:min-h-10"
               >
                 <Download className="w-4 h-4" />
                 Exporter
@@ -1164,7 +1032,7 @@ function VehiclesContent() {
             </div>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full">
+            <table className="w-full whitespace-nowrap [&_td]:px-3 [&_td]:py-3 [&_td]:text-small [&_th]:px-3 [&_th]:text-[11px]">
               <thead className="bg-slate-50 border-b border-slate-200">
                 <tr>
                   <th className="px-6 py-3 text-left text-xs font-semibold text-slate-600 uppercase">
@@ -1198,7 +1066,7 @@ function VehiclesContent() {
                   const icon = getVehicleIconOption(vehicle.iconType);
                   return (
                     <tr key={vehicle.id} className="hover:bg-slate-50">
-                      <td className="px-6 py-4 text-sm font-medium text-blue-600 font-mono">
+                      <td className="px-6 py-4 text-sm font-medium text-primary tabular-nums">
                         {vehicle.matricule}
                       </td>
                       <td className="px-6 py-4">
@@ -1254,14 +1122,16 @@ function VehiclesContent() {
                               setEditing(vehicle);
                               setModalOpen(true);
                             }}
-                            className="p-1 hover:bg-blue-50 rounded text-blue-600"
+                            aria-label={`Modifier ${vehicle.matricule}`}
+                            className="rounded-control p-3.5 text-primary hover:bg-primary-50 lg:p-2"
                           >
                             <Edit className="w-4 h-4" />
                           </button>
                           <button
                             type="button"
                             onClick={() => handleDelete(vehicle.id)}
-                            className="p-1 hover:bg-rose-50 rounded text-rose-600"
+                            aria-label={`Supprimer ${vehicle.matricule}`}
+                            className="rounded-control p-3.5 text-danger hover:bg-danger-50 lg:p-2"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -1272,8 +1142,10 @@ function VehiclesContent() {
                 })}
               </tbody>
             </table>
+            {totalItems === 0 && <p role="status" className="p-5 text-small text-text-muted">Aucun véhicule trouvé.</p>}
           </div>
           <TableFooter
+            className="flex-wrap gap-2 px-3 [&>div]:flex-wrap [&>div]:gap-2"
             currentPage={currentPage}
             totalItems={totalItems}
             itemsPerPage={itemsPerPage}
@@ -1284,7 +1156,6 @@ function VehiclesContent() {
           />
         </div>
       </div>
-
       <AddEditVehicleModal
         isOpen={modalOpen}
         onClose={() => {

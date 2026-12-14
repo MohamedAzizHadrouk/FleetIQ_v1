@@ -20,8 +20,6 @@ import 'leaflet/dist/leaflet.css';
 import 'leaflet.markercluster';
 import 'leaflet.markercluster/dist/MarkerCluster.css';
 import 'leaflet.markercluster/dist/MarkerCluster.Default.css';
-import { VehicleMapInfoCard } from './VehicleMapInfoCard';
-import type { VehicleCardActions } from './VehicleMapInfoCard';
 import { VehicleQuickCard } from './VehicleQuickCard';
 import { withVehiclePopupDemo } from '../data/vehicle-popup-demo';
 import {
@@ -35,10 +33,10 @@ import {
   ensureAlertStore,
   getCriticalAlertVehicleIds,
 } from '@/features/fleetiq/vehicle-card-data';
-import { cardCoveredWidth, cardDockLeft, leftPanelCoveredWidth } from '@/features/fleetiq/map-dock';
+import { leftPanelCoveredWidth } from '@/features/fleetiq/map-dock';
 import { TripReplayLayer, type TripReplayRequest } from './TripReplay';
 import type { TrajectoryFocus, TrajectoryLayer } from '@/features/fleetiq/trajectory-data';
-import { CalendarClock, Car, Gauge, MapPin, Milestone, Timer, UserRound } from 'lucide-react';
+import { CalendarClock, Car, Gauge, MapPin, Milestone, Minus, Plus, Scan, Timer, UserRound } from 'lucide-react';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ALERT_SEVERITY_STYLE, alertVisual } from '@/features/fleetiq/alert-visuals';
@@ -68,7 +66,8 @@ function alertIconFor(type: string): L.DivIcon {
 
 /** Alert table row selected: alert icon at its position + details tooltip */
 function AlertFocusLayer({ focus }: { focus: TrajectoryFocus }) {
-  const alert = focus.alert!;
+  const alert = focus.alert;
+  if (!alert) return null;
   const { Icon, severity } = alertVisual(alert.type);
   const sev = ALERT_SEVERITY_STYLE[severity];
   return (
@@ -333,62 +332,13 @@ import { fetchDrivingRoute } from '../lib/osrm-routing';
 import { approxPxDistance } from '../lib/polygon-geometry';
 import { getTunisiaProvince } from '../data/tunisia-provinces';
 
-/** Fly so `latlng` lands in the middle of the map area not covered by the docked card */
-function flyToBesideCard(map: L.Map, latlng: L.LatLngExpression, zoom: number, duration: number, withCard = true) {
-  // Keep the vehicle clear of the docked card, or of the open left table when there is no card
-  const inset = withCard ? cardCoveredWidth(map) : leftPanelCoveredWidth(map);
-  const target = map.project(latlng, zoom).subtract([inset / 2, 0]);
-  map.flyTo(map.unproject(target, zoom), zoom, { animate: true, duration });
-}
-
-/** Vehicle card docked at the top-left of the map (stays put while the map moves) */
-function SelectedVehiclePopupOverlay({
-  vehicle,
-  onClose,
-  actions,
-}: {
-  vehicle: Vehicle;
-  onClose: () => void;
-  actions?: VehicleCardActions;
-}) {
-  const map = useMap();
-  const [point, setPoint] = useState({ x: 16, y: 16 });
-
-  useEffect(() => {
-    const update = () => {
-      const bounds = map.getContainer().getBoundingClientRect();
-      setPoint({ x: bounds.left + cardDockLeft(map), y: bounds.top + 16 });
-    };
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(map.getContainer());
-    const panel = document.querySelector('[data-left-panel]');
-    if (panel) observer.observe(panel);
-    window.addEventListener('resize', update);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', update);
-    };
-  }, [map]);
-
-  return createPortal(
-    <div
-      className="leaflet-vehicle-info-popup"
-      style={{
-        position: 'fixed',
-        left: point.x,
-        top: point.y,
-        zIndex: 1100,
-        pointerEvents: 'auto',
-      }}
-      onMouseDown={(e) => e.stopPropagation()}
-      onDoubleClick={(e) => e.stopPropagation()}
-      onWheel={(e) => e.stopPropagation()}
-    >
-      <VehicleMapInfoCard vehicle={vehicle} onClose={onClose} actions={actions} />
-    </div>,
-    document.body
-  );
+/** Place the marker in the visible part of the map, to the right of all open panels. */
+function flyToBesideCard(map: L.Map, latlng: L.LatLngExpression, zoom: number, duration: number) {
+  const target = map.project(latlng, zoom).subtract([leftPanelCoveredWidth(map) / 2, 0]);
+  map.flyTo(map.unproject(target, zoom), zoom, {
+    animate: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+    duration,
+  });
 }
 
 /** Small essentials card floating just above the selected vehicle marker */
@@ -508,6 +458,45 @@ function radiusKmFromPointer(
   return clampRadiusKm(Math.max(dLatKm, dLngKm));
 }
 
+/** Zoom around the visible viewport, taking the fleet and vehicle panels into account. */
+function FleetMapNavigation({ vehicles }: { vehicles: Vehicle[] }) {
+  const map = useMap();
+  const target = map.getContainer().parentElement;
+  if (!target) return null;
+
+  const zoomBy = (delta: number) => {
+    const centre = map.getSize().divideBy(2).add([leftPanelCoveredWidth(map) / 2, 0]);
+    map.setZoomAround(centre, map.getZoom() + delta);
+  };
+  const fitFleet = () => {
+    if (!vehicles.length) return;
+    const { x: width, y: height } = map.getSize();
+    const inset = leftPanelCoveredWidth(map);
+    const right = Math.min(88, (width - inset) / 3);
+    const bottom = Math.min(90, height / 4);
+    map.fitBounds(vehicles.map((vehicle) => vehicle.coordinates), {
+      paddingTopLeft: [inset + 40, Math.min(60, height / 5)],
+      paddingBottomRight: [right, bottom],
+      maxZoom: 16,
+      animate: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+    });
+  };
+  return createPortal(
+    <div role="group" aria-label="Navigation sur la carte" className="fleet-map-nav flex absolute z-10 overflow-hidden rounded-lg border border-[#DCE3EF] bg-white text-[#263750] shadow-md">
+      <button type="button" title="Zoom avant" aria-label="Zoom avant" onClick={() => zoomBy(1)}>
+        <Plus size={18} />
+      </button>
+      <button type="button" title="Zoom arrière" aria-label="Zoom arrière" onClick={() => zoomBy(-1)}>
+        <Minus size={18} />
+      </button>
+      <button type="button" title="Cadrer la flotte" aria-label="Cadrer la flotte" disabled={!vehicles.length} onClick={fitFleet}>
+        <Scan size={18} />
+      </button>
+    </div>,
+    target
+  );
+}
+
 function MapController({
   selectedVehicle,
   cardShown,
@@ -535,20 +524,26 @@ function MapController({
   const map = useMap();
   // Fly to the selected vehicle once per selection (not after every fit / fly)
   const flownToRef = useRef<string | null>(null);
-  // Opening the docked card ("Plus de détails"): slide the vehicle out from under it
-  const cardShownRef = useRef(cardShown);
+  // A list collapsed beside the detail panel changes the visible map centre.
   useEffect(() => {
-    const opened = cardShown && !cardShownRef.current;
-    cardShownRef.current = cardShown;
-    if (opened && selectedVehicle && flownToRef.current === selectedVehicle.id) {
-      flyToBesideCard(map, selectedVehicle.coordinates, map.getZoom(), 0.8, true);
-    }
+    if (!selectedVehicle || !cardShown) return;
+    const panel = document.querySelector('[data-left-panel]');
+    if (!panel) return;
+    let previousInset = leftPanelCoveredWidth(map);
+    const observer = new ResizeObserver(() => {
+      const inset = leftPanelCoveredWidth(map);
+      if (inset === previousInset) return;
+      previousInset = inset;
+      flyToBesideCard(map, selectedVehicle.coordinates, map.getZoom(), 0.3);
+    });
+    observer.observe(panel);
+    return () => observer.disconnect();
   }, [cardShown, selectedVehicle, map]);
   useEffect(() => {
     if (fitBoundsPoints?.length) {
       map.fitBounds(fitBoundsPoints, {
         // Keep the fitted area clear of the docked card or of the open left table
-        paddingTopLeft: [selectedVehicle && cardShown ? Math.max(380, cardCoveredWidth(map) + 32) : Math.max(48, leftPanelCoveredWidth(map) + 32), 64],
+        paddingTopLeft: [Math.max(48, leftPanelCoveredWidth(map) + 32), 64],
         paddingBottomRight: [48, 48],
         animate: true,
         duration: 1.2,
@@ -562,13 +557,13 @@ function MapController({
       return;
     }
     if (mapCenter) {
-      flyToBesideCard(map, mapCenter, mapCenterZoom ?? 16, 1.5, !!selectedVehicle && cardShown);
+      flyToBesideCard(map, mapCenter, mapCenterZoom ?? 16, 0.65);
       onMapCenterChange();
     } else if (selectedVehicle && flownToRef.current !== selectedVehicle.id) {
       // Keep the user's zoom when already close (e.g. after opening a cluster) so
       // neighbouring vehicles stay on screen; otherwise zoom to street level.
       const z = map.getZoom();
-      flyToBesideCard(map, selectedVehicle.coordinates, z >= 13 ? z : 16, 1.2, cardShown);
+      flyToBesideCard(map, selectedVehicle.coordinates, z >= 13 ? z : 16, 0.65);
     }
     flownToRef.current = selectedVehicle?.id ?? null;
   }, [
@@ -1041,10 +1036,10 @@ function createVehicleClusterIcon(count: number) {
     className: 'vehicle-cluster-icon',
     html: `<div style="
       width:${size}px;height:${size}px;border-radius:50%;
-      background:${FIQ.navy};border:3px solid white;
+      background:var(--vehicle-cluster-bg,${FIQ.navy});border:3px solid var(--vehicle-cluster-border,white);
       box-shadow:0 0 0 3px ${FIQ.blue}55, 0 6px 16px rgba(15,27,61,.3);
       display:flex;flex-direction:column;align-items:center;justify-content:center;
-      color:white;font-weight:800;font-size:${size < 42 ? 11 : 13}px;line-height:1.1;
+      color:var(--vehicle-cluster-text,white);font-weight:800;font-size:${size < 42 ? 11 : 13}px;line-height:1.1;
       font-family:'Plus Jakarta Sans',system-ui,sans-serif;
     ">
       <span style="font-size:9px;opacity:.9;letter-spacing:.02em">V</span>
@@ -1230,9 +1225,7 @@ interface MapViewProps {
   geofenceDraftInteractive?: boolean;
   /** Whole fleet (unfiltered) — used to share alert state with the Alerts module */
   fleetVehicles?: Vehicle[];
-  /** Cross-module actions offered by the vehicle card */
-  vehicleCardActions?: VehicleCardActions;
-  /** Show the docked vehicle card (only after "Plus de détails" on the quick card) */
+  /** The left-hand workspace is displaying the selected vehicle. */
   showVehicleCard?: boolean;
   /** Show the small essentials card above the selected marker (after a click on the map) */
   showVehicleQuickCard?: boolean;
@@ -1247,16 +1240,18 @@ interface MapViewProps {
   onCloseTripReplay?: () => void;
 }
 
+const noop = () => undefined;
+
 export function MapView({
   vehicles,
   selectedVehicleId,
   onSelectVehicle,
   onDeselectVehicle,
   mapCenter = null,
-  onMapCenterChange = () => {},
+  onMapCenterChange = noop,
   basemap = 'osm',
   drawMode = null,
-  onMapClick = () => {},
+  onMapClick = noop,
   geofences = [],
   locations = [],
   routes = [],
@@ -1264,11 +1259,11 @@ export function MapView({
   defaultZones = [],
   highlightedZoneId = null,
   geofenceDraft = null,
-  onGeofenceRadiusChange = () => {},
-  onGeofenceCenterChange = () => {},
-  onGeofencePlaceStart = () => {},
-  onGeofencePlaceProgress = () => {},
-  onGeofencePlaceEnd = () => {},
+  onGeofenceRadiusChange = noop,
+  onGeofenceCenterChange = noop,
+  onGeofencePlaceStart = noop,
+  onGeofencePlaceProgress = noop,
+  onGeofencePlaceEnd = noop,
   onGeofenceGeometryInteractionStart,
   pendingPoints = [],
   onPendingPointsChange,
@@ -1283,21 +1278,20 @@ export function MapView({
   clusterLocations = false,
   flyToTarget = null,
   flyToZoom = null,
-  onFlyToDone = () => {},
+  onFlyToDone = noop,
   fitBoundsPoints = null,
-  onFitBoundsDone = () => {},
+  onFitBoundsDone = noop,
   mapCenterZoom = 16,
   trackingPath = null,
   onOverlaySelect,
   selectedOverlayId = null,
   geofenceDraftInteractive = true,
   fleetVehicles,
-  vehicleCardActions,
-  showVehicleCard = true,
+  showVehicleCard = false,
   showVehicleQuickCard = false,
   onOpenVehicleDetails,
   tripReplay = null,
-  onCloseTripReplay = () => {},
+  onCloseTripReplay = noop,
   trajectoryFocus = null,
   trajectoryLayers = [],
 }: MapViewProps) {
@@ -1326,7 +1320,7 @@ export function MapView({
       if (dragged) return;
       if (
         target.closest(
-          '.leaflet-vehicle-info-popup, .custom-marker, .vehicle-cluster-icon, .marker-cluster, .trip-replay-panel, .fiq-popover, [data-vehicle-row], [data-left-panel]'
+          '.leaflet-vehicle-info-popup, .custom-marker, .vehicle-cluster-icon, .marker-cluster, .trip-replay-panel, .fiq-popover, .fleet-map-nav, [data-vehicle-row], [data-left-panel], [data-theme-toggle]'
         )
       ) {
         return;
@@ -1375,7 +1369,7 @@ export function MapView({
       : pendingPoints;
 
   return (
-    <div className="w-full h-full relative z-0 bg-slate-100">
+    <div data-basemap={basemap} className="w-full h-full relative z-0 bg-slate-100">
       <MapContainer
         center={[36.8065, 10.1815]}
         zoom={8}
@@ -1388,6 +1382,7 @@ export function MapView({
           url={tile.url}
         />
 
+        {!mapBusy && !replayActive && <FleetMapNavigation vehicles={vehicles} />}
         <MapController
           selectedVehicle={selectedVehicle}
           cardShown={showVehicleCard}
@@ -1852,13 +1847,6 @@ export function MapView({
           />
         )}
 
-        {selectedVehicle && showVehicleCard && (
-          <SelectedVehiclePopupOverlay
-            vehicle={selectedVehicle}
-            onClose={() => onDeselectVehicle?.()}
-            actions={vehicleCardActions}
-          />
-        )}
       </MapContainer>
     </div>
   );
@@ -1891,8 +1879,7 @@ function VehicleClusterLayer({
   // spiderfies, and nothing collapses again when a vehicle gets selected.
   useEffect(() => {
     if (!map.getPane('vehicleClusters')) {
-      map.createPane('vehicleClusters');
-      map.getPane('vehicleClusters')!.style.zIndex = '450';
+      map.createPane('vehicleClusters').style.zIndex = '450';
     }
     const group = L.markerClusterGroup({
       showCoverageOnHover: false,
@@ -1977,8 +1964,7 @@ function LocationClusterLayer({
 
   useEffect(() => {
     if (!map.getPane('locationClusters')) {
-      map.createPane('locationClusters');
-      map.getPane('locationClusters')!.style.zIndex = '460';
+      map.createPane('locationClusters').style.zIndex = '460';
     }
 
     const group = L.markerClusterGroup({

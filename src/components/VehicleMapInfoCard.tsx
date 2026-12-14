@@ -1,18 +1,17 @@
-import { useMemo, useState, type ComponentType, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
   CalendarClock,
   Check,
   Copy,
   FileText,
-  Fuel,
+  ChevronRight,
   Gauge,
   MapPin,
   Pencil,
-  Phone,
   ShieldAlert,
   SlidersHorizontal,
-  Thermometer,
+  UserRound,
   Wrench,
   X,
 } from 'lucide-react';
@@ -24,10 +23,8 @@ import {
   FIQ_STATUS_COLOR,
   FIQ_STATUS_LABEL,
   FIQ_TYPE_LABEL,
-  FleetiqVehicleIcon,
   toFleetiqStatus,
   toFleetiqType,
-  type FleetiqMarkerStatus,
 } from '@/features/fleetiq/vehicle-sprite';
 import {
   CARD_ALERT_GROUP_LABEL,
@@ -81,13 +78,6 @@ interface VehicleMapInfoCardProps {
 
 type TabId = 'apercu' | 'details' | 'maintenance' | 'alertes';
 
-const STATUS_CHIP: Record<FleetiqMarkerStatus, { bg: string; fg: string }> = {
-  moving: { bg: '#DCFCE7', fg: '#166534' },
-  idle: { bg: '#FEF3C7', fg: '#92400E' },
-  stopped: { bg: '#FDECEC', fg: '#9B1C22' },
-  offline: { bg: '#EEF1F7', fg: '#475569' },
-  alert: { bg: '#FDECEC', fg: '#9B1C22' },
-};
 
 export function VehicleMapInfoCard(props: VehicleMapInfoCardProps) {
   return <VehicleCard key={props.vehicle.id} {...props} />;
@@ -104,48 +94,44 @@ function VehicleCard({ vehicle: rawVehicle, onClose, actions = {} }: VehicleMapI
   const status = toFleetiqStatus(vehicle.status, hasCritical);
   const type = toFleetiqType(vehicle.iconType);
   const title = vehicle.matricule || vehicle.name;
-  const chip = STATUS_CHIP[status];
 
-  const tabs: { id: TabId; label: string; grow?: number }[] = [
+  const dock = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (window.matchMedia('(max-width: 1023px)').matches) {
+      dock.current?.focus({ preventScroll: true });
+    }
+  }, []);
+
+  const tabs: { id: TabId; label: string }[] = [
     { id: 'apercu', label: 'Aperçu' },
     { id: 'details', label: 'Détails' },
-    { id: 'maintenance', label: 'Maintenance', grow: 1.3 },
+    { id: 'maintenance', label: 'Maintenance' },
     { id: 'alertes', label: 'Alertes' },
   ];
 
+  function activateTab(id: TabId) {
+    if (id === 'alertes') setAlertFilter('all');
+    setConfigOpen(false);
+    setTab(id);
+  }
+
   return (
     <div
-      role="dialog"
+      ref={dock}
+      tabIndex={-1}
+      role="region"
       aria-label={`Véhicule ${title}`}
-      className="fiq-font w-[408px] max-w-[calc(100vw-1rem)] max-h-[min(650px,calc(100vh-2rem))] flex flex-col overflow-hidden rounded-[24px] bg-white text-[#0F1B3D] shadow-[0_24px_48px_rgba(15,27,61,0.18)]"
-      onClick={(e) => e.stopPropagation()}
-      onDoubleClick={(e) => e.stopPropagation()}
-      onMouseDown={(e) => e.stopPropagation()}
-      onPointerDown={(e) => e.stopPropagation()}
-      onWheel={(e) => e.stopPropagation()}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        if (configOpen) setConfigOpen(false);
+        else onClose();
+      }}
+      className="vehicle-dock leaflet-vehicle-info-popup flex flex-col overflow-hidden bg-white text-[#17233B] outline-none"
     >
-      {/* Header */}
-      <div className="flex items-center gap-3.5 px-[18px] pt-[18px] pb-3.5 shrink-0">
-        <div className="w-16 h-16 rounded-[18px] border border-[#DCE6FB] bg-gradient-to-br from-[#EAF1FF] to-[#F7F9FF] flex items-center justify-center shrink-0">
-          <FleetiqVehicleIcon type={type} size={56} />
-        </div>
-        <div className="flex flex-col gap-[5px] flex-1 min-w-0">
-          <span className="text-[22px] font-extrabold leading-tight truncate">{title}</span>
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <ContactTag vehicle={vehicle} />
-            <span
-              className="inline-flex items-center gap-[5px] px-[9px] py-[3px] rounded-full text-xs font-bold"
-              style={{ background: chip.bg, color: chip.fg }}
-            >
-              <span className="w-[7px] h-[7px] rounded-full" style={{ background: FIQ_STATUS_COLOR[status] }} />
-              {FIQ_STATUS_LABEL[status]}
-            </span>
-            <span className="inline-flex items-center px-[9px] py-[3px] rounded-full bg-[#EAF1FF] text-[#1E40AF] text-xs font-bold">
-              {FIQ_TYPE_LABEL[type]}
-            </span>
-          </div>
-        </div>
-        <div className="flex gap-1.5 self-start shrink-0">
+      <div className="flex items-center gap-1 pl-4 pr-2 pt-3">
+        <h2 className="flex-1 min-w-0 text-xl font-semibold leading-tight break-words">{title}</h2>
+        <div className="flex items-center gap-0.5">
           <IconButton
             label="Personnaliser les informations affichées"
             active={configOpen}
@@ -158,35 +144,49 @@ function VehicleCard({ vehicle: rawVehicle, onClose, actions = {} }: VehicleMapI
               <Pencil className="w-4 h-4" />
             </IconButton>
           )}
-          <IconButton label="Fermer" onClick={onClose}>
+          <IconButton label="Fermer la fiche" onClick={onClose}>
             <X className="w-[18px] h-[18px]" />
           </IconButton>
         </div>
       </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pt-1 pb-3 text-[13px] text-[#475569]">
+        <span>{FIQ_TYPE_LABEL[type]}</span>
+        <span className={`inline-flex items-center gap-1.5 ${hasCritical ? 'text-[#A12328] font-medium' : ''}`}>
+          <span className="size-2 rounded-full" style={{ background: FIQ_STATUS_COLOR[status] }} />
+          {status === 'idle' ? 'Ralenti' : FIQ_STATUS_LABEL[status]}
+        </span>
+        <ContactTag vehicle={vehicle} size="sm" />
+      </div>
 
-      {/* Tabs */}
-      <div role="tablist" aria-label="Sections du véhicule" className="flex gap-1 mx-[18px] p-1 rounded-[14px] bg-[#F0F3F9] shrink-0">
-        {tabs.map((t) => {
+      <div role="tablist" aria-label="Sections du véhicule" className="flex justify-between gap-1 px-3 border-b border-[#DCE3EF] shrink-0">
+        {tabs.map((t, i) => {
           const active = tab === t.id && !configOpen;
           return (
             <button
               key={t.id}
               role="tab"
+              id={`vehicle-tab-${t.id}`}
+              aria-controls="vehicle-panel"
               type="button"
               aria-selected={active}
-              onClick={() => {
-                if (t.id === 'alertes') setAlertFilter('all');
-                setConfigOpen(false);
-                setTab(t.id);
+              tabIndex={t.id === tab ? 0 : -1}
+              onClick={() => activateTab(t.id)}
+              onKeyDown={(event) => {
+                const positions: Record<string, number> = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: tabs.length - 1 };
+                const next = positions[event.key];
+                if (next === undefined) return;
+                event.preventDefault();
+                const { id } = tabs[(next + tabs.length) % tabs.length];
+                activateTab(id);
+                document.getElementById(`vehicle-tab-${id}`)?.focus();
               }}
-              style={{ flex: t.grow ?? 1 }}
-              className={`h-9 rounded-[10px] text-[13px] inline-flex items-center justify-center gap-[5px] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2F6BFF] ${
-                active ? 'bg-white shadow-[0_1px_3px_rgba(15,27,61,0.12)] font-bold text-[#0F1B3D]' : 'font-semibold text-[#5B6B8C] hover:text-[#0F1B3D]'
+              className={`h-10 border-b-2 text-[13px] inline-flex items-center justify-center gap-1 transition-colors ${
+                active ? 'border-[#0848FE] text-[#0848FE] font-semibold' : 'border-transparent font-medium text-[#536178] hover:text-[#0848FE]'
               }`}
             >
               {t.label}
               {t.id === 'alertes' && alerts.length > 0 && (
-                <span className="min-w-[18px] h-[18px] px-[5px] rounded-full bg-[#E5484D] text-white text-[11px] font-extrabold inline-flex items-center justify-center">
+                <span className="text-[13px] font-semibold tabular-nums">
                   {alerts.length}
                 </span>
               )}
@@ -195,7 +195,15 @@ function VehicleCard({ vehicle: rawVehicle, onClose, actions = {} }: VehicleMapI
         })}
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto scrollbar-hide">
+      <div
+        key={configOpen ? 'configuration' : tab}
+        id="vehicle-panel"
+        role="tabpanel"
+        tabIndex={0}
+        aria-labelledby={configOpen ? undefined : `vehicle-tab-${tab}`}
+        aria-label={configOpen ? 'Personnaliser la fiche' : undefined}
+        className="flex-1 flex flex-col min-h-0 overflow-y-auto overscroll-contain [&>*]:shrink-0"
+      >
         {configOpen && <FieldConfigPanel config={fieldConfig} onDone={() => setConfigOpen(false)} />}
         {!configOpen && tab === 'apercu' && (
           <OverviewTab vehicle={vehicle} alerts={alerts} actions={actions} config={fieldConfig} onShowAlerts={(group) => {
@@ -236,8 +244,8 @@ function IconButton({
       title={label}
       aria-pressed={active}
       onClick={onClick}
-      className={`w-9 h-9 rounded-xl inline-flex items-center justify-center transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2F6BFF] ${
-        active ? 'bg-[#2F6BFF] text-white' : 'bg-[#F0F3F9] text-[#0F1B3D] hover:bg-[#E3E9F4]'
+      className={`w-8 h-8 rounded-md inline-flex items-center justify-center transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#0848FE] ${
+        active ? 'bg-[#0848FE] text-white' : 'bg-transparent text-[#536178] hover:bg-[#F2F6FF] hover:text-[#0848FE]'
       }`}
     >
       {children}
@@ -253,12 +261,12 @@ function Cta({
   secondary: { label: string; onClick?: () => void };
 }) {
   return (
-    <div className="sticky bottom-0 z-10 mt-2 grid grid-cols-[1.5fr_1fr] gap-2.5 px-[18px] pt-3 pb-[18px] bg-white">
+    <div className="sticky bottom-0 z-10 mt-auto grid grid-cols-[1.4fr_1fr] gap-2 border-t border-[#E3E9F4] px-3.5 py-3 bg-white">
       <button
         type="button"
         onClick={primary.onClick}
         disabled={!primary.onClick}
-        className="h-[46px] rounded-[14px] bg-[#2F6BFF] text-white text-[14.5px] font-bold hover:bg-[#2459E0] disabled:opacity-50 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2F6BFF]"
+        className="min-h-10 px-1 rounded-md bg-[#0848FE] text-white text-[13px] font-medium hover:bg-[#2459E0] disabled:opacity-50 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0848FE]"
       >
         {primary.label}
       </button>
@@ -266,7 +274,7 @@ function Cta({
         type="button"
         onClick={secondary.onClick}
         disabled={!secondary.onClick}
-        className="h-[46px] rounded-[14px] border border-[#DCE3EF] bg-white text-[#0F1B3D] text-[14.5px] font-bold hover:bg-[#F7F9FF] disabled:opacity-50 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2F6BFF]"
+        className="min-h-10 px-1 rounded-md border border-[#DCE3EF] bg-white text-[#17233B] text-[13px] font-medium hover:bg-[#F2F6FF] disabled:opacity-50 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0848FE]"
       >
         {secondary.label}
       </button>
@@ -275,11 +283,11 @@ function Cta({
 }
 
 function SectionTitle({ children }: { children: ReactNode }) {
-  return <span className="text-[13px] font-extrabold text-[#5B6B8C] tracking-[0.04em] uppercase">{children}</span>;
+  return <span className="text-[13px] font-semibold text-[#5B6B8C] tracking-[0.04em] uppercase">{children}</span>;
 }
 
 function DemoNote() {
-  return <p className="text-[11.5px] text-[#8A94A6] text-center -mt-1 pb-3">Données de démonstration</p>;
+  return <p className="text-[11.5px] text-[#626F85] text-center -mt-1 pb-3">Données de démonstration</p>;
 }
 
 function fmt(n: number | undefined, digits = 0) {
@@ -287,15 +295,6 @@ function fmt(n: number | undefined, digits = 0) {
   return n.toLocaleString('fr-FR', { maximumFractionDigits: digits });
 }
 
-function initials(name?: string) {
-  if (!name) return '—';
-  return name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((p) => p[0]!.toUpperCase())
-    .join('');
-}
 
 /* ───────────────────────── Aperçu ───────────────────────── */
 
@@ -313,34 +312,18 @@ function OverviewTab({
   onShowAlerts: (group?: CardAlertGroup) => void;
 }) {
   const show = config.isVisible;
-  const fuel = vehicle.fuelLevel ?? 0;
-  const fuelColor = fuel < 20 ? FIQ.alert : fuel < 40 ? FIQ.stopped : FIQ.moving;
   const val = (id: string) => FIELD_BY_ID[id].value(vehicle);
-
   const stats = [
-    show('vitesse') && { id: 'vitesse', icon: <Gauge className="w-[19px] h-[19px] text-[#2F6BFF]" />, value: fmt(vehicle.speed), unit: 'km/h', label: 'Vitesse' },
-    show('niveauCarburant') && {
-      id: 'carburant',
-      icon: <Fuel className="w-[19px] h-[19px]" style={{ color: fuelColor }} />,
-      value: fmt(fuel),
-      unit: '%',
-      label: 'Carburant',
-      bar: { pct: fuel, color: fuelColor },
-    },
-    show('tempMoteur') && {
-      id: 'temp',
-      icon: <Thermometer className="w-[19px] h-[19px] text-[#F59E0B]" />,
-      value: fmt(vehicle.engineTemperature),
-      unit: '°C',
-      label: 'Temp. moteur',
-    },
-  ].filter(Boolean) as { id: string; icon: ReactNode; value: string; unit: string; label: string; bar?: { pct: number; color: string } }[];
+    { id: 'vitesse', value: vehicle.speed, unit: 'km/h', label: 'Vitesse' },
+    { id: 'niveauCarburant', value: vehicle.fuelLevel, unit: '%', label: 'Carburant' },
+    { id: 'tempMoteur', value: vehicle.engineTemperature, unit: '°C', label: 'Temp. moteur' },
+  ].filter(({ id }) => show(id));
 
   const rows: { id: string; icon: ReactNode; title: string; sub: string }[] = [];
   if (show('adresse') || show('gps')) {
     rows.push({
       id: 'pos',
-      icon: <MapPin className="w-4 h-4 text-[#2F6BFF]" />,
+      icon: <MapPin size={17} />,
       title: show('adresse') ? val('adresse') : val('gps'),
       sub: show('adresse') && show('gps') ? val('gps') : 'Position',
     });
@@ -348,7 +331,7 @@ function OverviewTab({
   if (show('dateHeure') || show('horodatage')) {
     rows.push({
       id: 'time',
-      icon: <CalendarClock className="w-4 h-4 text-[#2F6BFF]" />,
+      icon: <CalendarClock size={17} />,
       title: show('dateHeure') ? val('dateHeure') : val('horodatage'),
       sub: show('dateHeure') && show('horodatage') ? `Dernière mise à jour ${val('horodatage')}` : 'Date / heure',
     });
@@ -361,44 +344,45 @@ function OverviewTab({
     <>
       {/* Stats */}
       {stats.length > 0 && (
-        <div className="grid mx-[18px] mt-3.5 rounded-[18px] border border-[#E3E9F4]" style={{ gridTemplateColumns: `repeat(${stats.length}, minmax(0, 1fr))` }}>
-          {stats.map((s, i) => (
-            <Stat key={s.id} icon={s.icon} value={s.value} unit={s.unit} label={s.label} bar={s.bar} bordered={i > 0} />
+        <dl className="grid border-b border-[#E3E9F4] py-4" style={{ gridTemplateColumns: `repeat(${stats.length}, minmax(0, 1fr))` }}>
+          {stats.map((stat) => (
+            <div key={stat.id} className="flex flex-col items-center gap-1 min-w-0 text-center border-l first:border-l-0 border-[#E3E9F4]">
+              <dt className="text-[13px] text-[#475569]">{stat.label}</dt>
+              <dd className="text-[22px] font-semibold tabular-nums leading-tight">
+                {fmt(stat.value)}{stat.value != null && <span className="ml-1 text-[13px] font-medium text-[#475569]">{stat.unit}</span>}
+              </dd>
+            </div>
           ))}
-        </div>
+        </dl>
       )}
 
-      {/* Timeline */}
       {(rows.length > 0 || show('chauffeur')) && (
-        <div className="flex flex-col px-[18px] pt-4 pb-0.5">
-          {rows.map((r, i) => (
-            <TimelineRow key={r.id} icon={r.icon} title={r.title} sub={r.sub} line={i < rows.length - 1 || show('chauffeur')} />
+        <div className="flex flex-col px-4 gap-4 py-4 border-b border-[#E3E9F4]">
+          {rows.map((row) => (
+            <div className="flex items-start gap-3" key={row.id}>
+              <span className="mt-0.5 shrink-0 text-[#475569]">{row.icon}</span>
+              <div className="flex flex-col min-w-0 gap-0.5 break-words">
+                <span className="text-sm font-medium">{row.title}</span>
+                <span className="text-[13px] text-[#475569]">{row.sub}</span>
+              </div>
+            </div>
           ))}
           {show('chauffeur') && (
-            <div className="flex gap-3 items-start">
-              <div className="w-8 h-8 rounded-full bg-[#0F1B3D] text-white text-[11.5px] font-extrabold flex items-center justify-center shrink-0">
-                {initials(vehicle.driver)}
-              </div>
-              <div className="flex flex-col gap-px flex-1 min-w-0 pb-2.5">
-                <span className="text-[14.5px] font-bold truncate">{vehicle.driver || 'Non affecté'}</span>
-                {/* Phone, then driving time on the same line */}
-                <div className="flex items-center gap-1.5 min-w-0 text-[12.5px]">
+            <div className="flex items-start gap-3">
+              <UserRound className="mt-0.5 shrink-0 text-[#475569]" size={17} aria-label="Chauffeur" />
+              <div className="flex flex-col min-w-0 gap-0.5 break-words">
+                <span className="text-sm font-medium">{vehicle.driver || 'Non affecté'}</span>
+                <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[13px] text-[#475569]">
                   {show('telephone') && vehicle.driverPhone && (
-                    <>
-                      <a
-                        href={`tel:${vehicle.driverPhone.replace(/\s/g, '')}`}
-                        className="inline-flex items-center gap-1 font-semibold text-[#2F6BFF] hover:underline whitespace-nowrap tabular-nums"
-                        title="Appeler le chauffeur"
-                      >
-                        <Phone className="w-3 h-3" />
-                        {vehicle.driverPhone}
-                      </a>
-                      {driverSub && <span className="text-[#C3CBD9]">·</span>}
-                    </>
+                    <a
+                      href={`tel:${vehicle.driverPhone.replace(/\s/g, '')}`}
+                      className="text-[#0848FE] hover:underline whitespace-nowrap tabular-nums"
+                      title="Appeler le chauffeur"
+                    >
+                      {vehicle.driverPhone}
+                    </a>
                   )}
-                  {(driverSub || !(show('telephone') && vehicle.driverPhone)) && (
-                    <span className="text-[#5B6B8C] truncate">{driverSub || 'Chauffeur'}</span>
-                  )}
+                  {driverSub && <span>{driverSub}</span>}
                 </div>
               </div>
             </div>
@@ -406,7 +390,6 @@ function OverviewTab({
         </div>
       )}
 
-      {/* Alert icons: documents · maintenance · moteur · chute carburant */}
       {alerts.length > 0 && <AlertIconRow alerts={alerts} onOpen={onShowAlerts} />}
 
       <Cta
@@ -417,52 +400,6 @@ function OverviewTab({
   );
 }
 
-function Stat({
-  icon,
-  value,
-  unit,
-  label,
-  bar,
-  bordered,
-}: {
-  icon: ReactNode;
-  value: string;
-  unit: string;
-  label: string;
-  bar?: { pct: number; color: string };
-  bordered?: boolean;
-}) {
-  return (
-    <div className={`flex flex-col gap-1 p-3 min-w-0 ${bordered ? 'border-l border-[#E3E9F4]' : ''}`}>
-      {icon}
-      <div className="truncate">
-        <span className="text-[22px] font-extrabold">{value}</span>{' '}
-        <span className="text-xs text-[#5B6B8C] font-semibold">{unit}</span>
-      </div>
-      {bar && (
-        <div className="h-[5px] rounded-[3px] bg-[#E3E9F4]" role="progressbar" aria-valuenow={bar.pct} aria-valuemin={0} aria-valuemax={100} aria-label={label}>
-          <div className="h-[5px] rounded-[3px]" style={{ width: `${Math.min(100, Math.max(0, bar.pct))}%`, background: bar.color }} />
-        </div>
-      )}
-      <span className="text-xs text-[#5B6B8C]">{label}</span>
-    </div>
-  );
-}
-
-function TimelineRow({ icon, title, sub, line }: { icon: ReactNode; title: string; sub: string; line?: boolean }) {
-  return (
-    <div className="flex gap-3">
-      <div className="flex flex-col items-center shrink-0">
-        <div className="w-8 h-8 rounded-full bg-[#EAF1FF] flex items-center justify-center">{icon}</div>
-        {line && <div className="w-0.5 flex-1 min-h-[10px] bg-[#E3E9F4]" />}
-      </div>
-      <div className="flex flex-col gap-px pb-3 min-w-0">
-        <span className="text-[14.5px] font-bold truncate">{title}</span>
-        <span className="text-[12.5px] text-[#5B6B8C] truncate">{sub}</span>
-      </div>
-    </div>
-  );
-}
 
 
 /* ───────────────────────── Alert icon row ───────────────────────── */
@@ -486,76 +423,42 @@ function FuelDropIcon({ className }: { className?: string }) {
   );
 }
 
-const ICON_ALERTS: {
-  group: CardAlertGroup;
-  label: string;
-  icon: ComponentType<{ className?: string }>;
-  /** Show the number of alerts as a badge (otherwise a status dot) */
-  badge: boolean;
-}[] = [
-  { group: 'documents', label: 'Documents', icon: FileText, badge: true },
-  { group: 'maintenance', label: 'Maintenance', icon: Wrench, badge: true },
-  { group: 'moteur', label: 'Moteur', icon: EngineIcon, badge: false },
-  { group: 'carburant', label: 'Chute carburant', icon: FuelDropIcon, badge: false },
-];
-
 function AlertIconRow({ alerts, onOpen }: { alerts: CardAlert[]; onOpen: (group?: CardAlertGroup) => void }) {
+  // The alert store sorts critical items first. Keep that order and show each category once.
+  const groups = Array.from(new Set(alerts.map((alert) => alert.group)));
   return (
-    <div className="mx-[18px]">
-      <div className="flex items-center justify-between pb-2">
-        <span className="text-[13px] font-extrabold text-[#5B6B8C] tracking-[0.04em] uppercase">Alertes</span>
-        <button type="button" onClick={() => onOpen()} className="text-[13px] font-bold text-[#2F6BFF] hover:underline">
+    <section aria-label="Alertes actives" className="px-4 pt-3 pb-4">
+      <div className="flex items-center justify-between mb-1">
+        <h3 className="text-sm font-semibold">Alertes actives</h3>
+        <button type="button" onClick={() => onOpen()} className="min-h-8 text-[13px] font-medium text-[#0848FE] hover:underline">
           Voir tout ({alerts.length})
         </button>
       </div>
-      <div className="grid grid-cols-4 gap-2">
-        {ICON_ALERTS.map(({ group, label, icon: Icon, badge }) => {
+      <div className="divide-y divide-[#E3E9F4]">
+        {groups.map((group) => {
           const items = alerts.filter((a) => a.group === group);
-          const count = items.length;
-          const critical = items.some((a) => a.critical);
-          const active = count > 0;
-          const tone = critical
-            ? { box: 'bg-[#E5484D] text-white', tile: 'border-[#F8C9CB] bg-[#FDECEC]', text: 'text-[#9B1C22]', dot: '#E5484D' }
-            : { box: 'bg-[#FEF3C7] text-[#B45309]', tile: 'border-[#F8E2B0] bg-[#FFF7E6]', text: 'text-[#92400E]', dot: '#F59E0B' };
+          const critical = items.filter((a) => a.critical).length;
           return (
             <button
               key={group}
               type="button"
-              disabled={!active}
               onClick={() => onOpen(group)}
-              title={active ? `${label} : ${count} alerte${count > 1 ? 's' : ''}` : `${label} : aucune alerte`}
-              aria-label={active ? `${label}, ${count} alerte${count > 1 ? 's' : ''}` : `${label}, aucune alerte`}
-              className={`relative flex flex-col items-center gap-1.5 px-1 pt-2.5 pb-2 rounded-2xl border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2F6BFF] ${
-                active ? `${tone.tile} hover:brightness-[0.98]` : 'border-[#E3E9F4] bg-white cursor-default'
-              }`}
+              className="flex w-full min-h-10 items-center gap-3 text-[13px] hover:bg-[#F2F6FF] hover:text-[#0848FE]"
             >
-              <span
-                className={`w-10 h-10 rounded-xl flex items-center justify-center ${active ? tone.box : 'bg-[#F0F3F9] text-[#B8C3DA]'}`}
-              >
-                <Icon className="w-5 h-5" />
-              </span>
-              <span className={`text-[11px] font-bold leading-tight text-center ${active ? tone.text : 'text-[#8A94A6]'}`}>
-                {label}
-              </span>
-              {active &&
-                (badge ? (
-                  <span
-                    className="absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1.5 rounded-full text-white text-[11px] font-extrabold inline-flex items-center justify-center border-2 border-white"
-                    style={{ background: tone.dot }}
-                  >
-                    {count}
-                  </span>
-                ) : (
-                  <span
-                    className="absolute top-1.5 right-1.5 w-2.5 h-2.5 rounded-full border-2 border-white"
-                    style={{ background: tone.dot }}
-                  />
-                ))}
+              <span className="text-[#475569]"><AlertGlyph group={group} /></span>
+              <span className="flex-1 text-left">{CARD_ALERT_GROUP_LABEL[group]}</span>
+              {critical > 0 && (
+                <span className="text-[#A12328] text-[12px] font-medium">
+                  {critical} critique{critical > 1 ? 's' : ''}
+                </span>
+              )}
+              <span className="min-w-4 text-right font-semibold tabular-nums">{items.length}</span>
+              <ChevronRight size={16} className="text-[#475569]" />
             </button>
           );
         })}
       </div>
-    </div>
+    </section>
   );
 }
 /* ───────────────────────── Détails ───────────────────────── */
@@ -576,7 +479,7 @@ function CopyButton({ value }: { value: string }) {
           window.setTimeout(() => setDone(false), 1200);
         });
       }}
-      className="w-7 h-7 rounded-lg text-[#8A94A6] hover:text-[#2F6BFF] hover:bg-[#EAF1FF] inline-flex items-center justify-center shrink-0"
+      className="w-7 h-7 rounded-lg text-[#626F85] hover:text-[#0848FE] hover:bg-[#F2F6FF] inline-flex items-center justify-center shrink-0"
     >
       {done ? <Check className="w-3.5 h-3.5 text-[#16A34A]" /> : <Copy className="w-3.5 h-3.5" />}
     </button>
@@ -607,18 +510,18 @@ function DetailsTab({
         <DashboardPanel vehicle={vehicle} alerts={alerts} config={config} />
       </div>
       {sections.length === 0 ? (
-        <div className="mx-[18px] mt-4 px-4 py-6 rounded-[18px] border border-dashed border-[#DCE3EF] text-center">
-          <p className="text-sm font-bold">Aucune information affichée</p>
+        <div className="mx-[18px] mt-4 px-4 py-6 rounded-lg border border-dashed border-[#DCE3EF] text-center">
+          <p className="text-sm font-medium">Aucune information affichée</p>
           <p className="text-[12.5px] text-[#5B6B8C] mt-1">Choisissez les informations à afficher sur la fiche.</p>
-          <button type="button" onClick={onConfigure} className="mt-3 h-8 px-3 rounded-[10px] bg-[#EAF1FF] text-[#2F6BFF] text-[13px] font-bold">
+          <button type="button" onClick={onConfigure} className="mt-3 h-8 px-3 rounded-[10px] bg-[#F2F6FF] text-[#0848FE] text-[13px] font-medium">
             Personnaliser
           </button>
         </div>
       ) : (
         <div className="flex flex-col gap-3 px-[18px] pt-3.5">
           {sections.map((s) => (
-            <section key={s.id} aria-label={s.label} className="rounded-2xl border border-[#E3E9F4] overflow-hidden">
-              <h4 className="px-3.5 py-2 bg-[#F7F9FF] border-b border-[#E3E9F4] text-[11.5px] font-extrabold text-[#5B6B8C] tracking-[0.04em] uppercase">
+            <section key={s.id} aria-label={s.label} className="rounded-lg border border-[#E3E9F4] overflow-hidden">
+              <h4 className="px-3.5 py-2 bg-[#F2F6FF] border-b border-[#E3E9F4] text-[11.5px] font-semibold text-[#5B6B8C] tracking-[0.04em] uppercase">
                 {s.label}
               </h4>
               <dl className="divide-y divide-[#EEF1F7]">
@@ -627,10 +530,10 @@ function DetailsTab({
                   const value = f.value(vehicle);
                   return (
                     <div key={f.id} className="flex items-center gap-2.5 pl-3.5 pr-2 py-2.5 min-h-[44px]">
-                      <Icon className="w-4 h-4 text-[#2F6BFF] shrink-0" />
+                      <Icon className="w-4 h-4 text-[#0848FE] shrink-0" />
                       <dt className="text-[12.5px] text-[#5B6B8C] shrink-0">{f.label}</dt>
                       <dd
-                        className={`flex-1 min-w-0 text-right text-[13px] font-bold break-words ${value === '—' ? 'text-[#B8C3DA]' : ''} ${
+                        className={`flex-1 min-w-0 text-right text-[13px] font-medium break-words ${value === '—' ? 'text-[#B8C3DA]' : ''} ${
                           f.copy ? 'tabular-nums' : ''
                         }`}
                       >
@@ -669,9 +572,9 @@ function DashboardPanel({ vehicle, alerts, config }: { vehicle: Vehicle; alerts:
   const selectedOn = selected ? active.has(selected.id) : false;
 
   return (
-    <section aria-label="Tableau de bord" className="rounded-2xl border border-[#E3E9F4] overflow-hidden">
-      <div className="flex items-center gap-2 px-3.5 py-2 bg-[#F7F9FF] border-b border-[#E3E9F4]">
-        <h4 className="flex-1 text-[11.5px] font-extrabold text-[#5B6B8C] tracking-[0.04em] uppercase">
+    <section aria-label="Tableau de bord" className="rounded-lg border border-[#E3E9F4] overflow-hidden">
+      <div className="flex items-center gap-2 px-3.5 py-2 bg-[#F2F6FF] border-b border-[#E3E9F4]">
+        <h4 className="flex-1 text-[11.5px] font-semibold text-[#5B6B8C] tracking-[0.04em] uppercase">
           Tableau de bord{' '}
           <span className="normal-case tracking-normal font-semibold">
             · {activeCount} actif{activeCount > 1 ? 's' : ''}
@@ -688,7 +591,7 @@ function DashboardPanel({ vehicle, alerts, config }: { vehicle: Vehicle; alerts:
               aria-pressed={onlyActive === o.v}
               onClick={() => setOnlyActive(o.v)}
               className={`h-6 px-2 rounded-md text-[11.5px] ${
-                onlyActive === o.v ? 'bg-[#0F1B3D] text-white font-bold' : 'text-[#5B6B8C] font-semibold'
+                onlyActive === o.v ? 'bg-[#17233B] text-white font-medium' : 'text-[#5B6B8C] font-semibold'
               }`}
             >
               {o.l}
@@ -697,7 +600,7 @@ function DashboardPanel({ vehicle, alerts, config }: { vehicle: Vehicle; alerts:
         </div>
       </div>
       {list.length === 0 ? (
-        <p className="px-3.5 py-4 text-[12.5px] text-[#8A94A6] text-center">Aucun indicateur actif.</p>
+        <p className="px-3.5 py-4 text-[12.5px] text-[#626F85] text-center">Aucun indicateur actif.</p>
       ) : (
         <div className="grid grid-cols-7 gap-1 p-2">
           {list.map((d) => {
@@ -711,8 +614,8 @@ function DashboardPanel({ vehicle, alerts, config }: { vehicle: Vehicle; alerts:
                 title={`${d.label} — ${on ? 'Actif' : 'Inactif'}`}
                 aria-label={`${d.label}, ${on ? 'actif' : 'inactif'}`}
                 aria-pressed={isSel}
-                className={`h-11 rounded-xl flex items-center justify-center transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2F6BFF] ${
-                  isSel ? 'bg-[#EAF1FF] ring-1 ring-[#BFD3FF]' : 'hover:bg-[#F7F9FF]'
+                className={`h-11 rounded-lg flex items-center justify-center transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#0848FE] ${
+                  isSel ? 'bg-[#F2F6FF] ring-1 ring-[#BFD3FF]' : 'hover:bg-[#F2F6FF]'
                 }`}
               >
                 <DashIcon indicator={d} active={on} size={26} />
@@ -722,13 +625,13 @@ function DashboardPanel({ vehicle, alerts, config }: { vehicle: Vehicle; alerts:
         </div>
       )}
       {selected && (
-        <div className="flex items-start gap-3 mx-2 mb-2 px-3 py-2.5 rounded-xl bg-[#F7F9FF] border border-[#E3E9F4]">
+        <div className="flex items-start gap-3 mx-2 mb-2 px-3 py-2.5 rounded-lg bg-[#F2F6FF] border border-[#E3E9F4]">
           <DashIcon indicator={selected} active={selectedOn} size={28} className="shrink-0 mt-0.5" />
           <div className="min-w-0">
-            <p className="text-[13px] font-bold">
+            <p className="text-[13px] font-medium">
               {selected.label}
               <span
-                className="ml-1.5 inline-flex px-1.5 py-px rounded-full text-[10.5px] font-extrabold align-middle"
+                className="ml-1.5 inline-flex px-1.5 py-px rounded-full text-[10.5px] font-semibold align-middle"
                 style={
                   selectedOn
                     ? { background: `${DASH_TONE_COLOR[selected.tone]}1F`, color: DASH_TONE_COLOR[selected.tone] }
@@ -751,15 +654,15 @@ function DashboardConfigSection({ config }: { config: FieldConfig }) {
   const shown = keys.filter((k) => config.isVisible(k)).length;
   const all = shown === keys.length;
   return (
-    <section className="rounded-2xl border border-[#E3E9F4] overflow-hidden">
-      <div className="flex items-center gap-2 px-3.5 py-2 bg-[#F7F9FF] border-b border-[#E3E9F4]">
-        <span className="flex-1 text-[11.5px] font-extrabold text-[#5B6B8C] tracking-[0.04em] uppercase">
+    <section className="rounded-lg border border-[#E3E9F4] overflow-hidden">
+      <div className="flex items-center gap-2 px-3.5 py-2 bg-[#F2F6FF] border-b border-[#E3E9F4]">
+        <span className="flex-1 text-[11.5px] font-semibold text-[#5B6B8C] tracking-[0.04em] uppercase">
           Tableau de bord <span className="font-semibold normal-case tracking-normal">· {shown}/{keys.length}</span>
         </span>
         <button
           type="button"
           onClick={() => config.setMany(keys, !all)}
-          className="text-[12px] font-bold text-[#2F6BFF] hover:underline"
+          className="text-[12px] font-medium text-[#0848FE] hover:underline"
         >
           {all ? 'Tout masquer' : 'Tout afficher'}
         </button>
@@ -767,7 +670,7 @@ function DashboardConfigSection({ config }: { config: FieldConfig }) {
       <div className="p-2 flex flex-col gap-2">
         {DASH_GROUPS.map((g) => (
           <div key={g.id}>
-            <p className="px-1.5 pb-1 text-[11px] font-bold text-[#8A94A6]">{g.label}</p>
+            <p className="px-1.5 pb-1 text-[11px] font-medium text-[#626F85]">{g.label}</p>
             <div className="grid grid-cols-2 gap-1">
               {DASH_INDICATORS.filter((d) => d.group === g.id).map((d) => {
                 const on = config.isVisible(dashKey(d.id));
@@ -784,7 +687,7 @@ function DashboardConfigSection({ config }: { config: FieldConfig }) {
                     }`}
                   >
                     <DashIcon indicator={d} active={on} size={20} className="shrink-0" />
-                    <span className={`text-[11.5px] font-semibold leading-tight ${on ? 'text-[#0F1B3D]' : 'text-[#8A94A6]'}`}>
+                    <span className={`text-[11.5px] font-semibold leading-tight ${on ? 'text-[#17233B]' : 'text-[#626F85]'}`}>
                       {d.label}
                     </span>
                   </button>
@@ -808,8 +711,8 @@ function Switch({ on, label, onChange }: { on: boolean; label: string; onChange:
       aria-checked={on}
       aria-label={label}
       onClick={onChange}
-      className={`relative w-9 h-5 rounded-full shrink-0 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2F6BFF] ${
-        on ? 'bg-[#2F6BFF]' : 'bg-[#DCE3EF]'
+      className={`relative w-9 h-5 rounded-full shrink-0 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0848FE] ${
+        on ? 'bg-[#0848FE]' : 'bg-[#DCE3EF]'
       }`}
     >
       <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${on ? 'translate-x-4' : ''}`} />
@@ -822,7 +725,7 @@ function FieldConfigPanel({ config, onDone }: { config: FieldConfig; onDone: () 
   return (
     <>
       <div className="px-[18px] pt-3.5">
-        <p className="text-[15px] font-extrabold">Personnaliser la fiche</p>
+        <p className="text-[15px] font-semibold">Personnaliser la fiche</p>
         <p className="text-[12.5px] text-[#5B6B8C] mt-0.5">
           Choisissez les informations affichées dans Aperçu et Détails · {total - config.hiddenCount}/{total} affichées
         </p>
@@ -833,15 +736,15 @@ function FieldConfigPanel({ config, onDone }: { config: FieldConfig; onDone: () 
           const shown = fields.filter((f) => config.isVisible(f.id)).length;
           const all = shown === fields.length;
           return (
-            <section key={s.id} className="rounded-2xl border border-[#E3E9F4] overflow-hidden">
-              <div className="flex items-center gap-2 px-3.5 py-2 bg-[#F7F9FF] border-b border-[#E3E9F4]">
-                <span className="flex-1 text-[11.5px] font-extrabold text-[#5B6B8C] tracking-[0.04em] uppercase">
+            <section key={s.id} className="rounded-lg border border-[#E3E9F4] overflow-hidden">
+              <div className="flex items-center gap-2 px-3.5 py-2 bg-[#F2F6FF] border-b border-[#E3E9F4]">
+                <span className="flex-1 text-[11.5px] font-semibold text-[#5B6B8C] tracking-[0.04em] uppercase">
                   {s.label} <span className="font-semibold normal-case tracking-normal">· {shown}/{fields.length}</span>
                 </span>
                 <button
                   type="button"
                   onClick={() => config.setSection(s.id, !all)}
-                  className="text-[12px] font-bold text-[#2F6BFF] hover:underline"
+                  className="text-[12px] font-medium text-[#0848FE] hover:underline"
                 >
                   {all ? 'Tout masquer' : 'Tout afficher'}
                 </button>
@@ -852,8 +755,8 @@ function FieldConfigPanel({ config, onDone }: { config: FieldConfig; onDone: () 
                   const on = config.isVisible(f.id);
                   return (
                     <li key={f.id} className="flex items-center gap-2.5 px-3.5 py-2">
-                      <Icon className={`w-4 h-4 shrink-0 ${on ? 'text-[#2F6BFF]' : 'text-[#B8C3DA]'}`} />
-                      <span className={`flex-1 text-[13px] font-semibold ${on ? '' : 'text-[#8A94A6]'}`}>{f.label}</span>
+                      <Icon className={`w-4 h-4 shrink-0 ${on ? 'text-[#0848FE]' : 'text-[#B8C3DA]'}`} />
+                      <span className={`flex-1 text-[13px] font-semibold ${on ? '' : 'text-[#626F85]'}`}>{f.label}</span>
                       <Switch on={on} label={`Afficher ${f.label}`} onChange={() => config.toggle(f.id)} />
                     </li>
                   );
@@ -880,13 +783,13 @@ function MaintenanceTab({ vehicle, actions }: { vehicle: Vehicle; actions: Vehic
 
   return (
     <>
-      <div className="flex items-center gap-3.5 mx-[18px] mt-3.5 px-4 py-3.5 rounded-[18px] bg-gradient-to-br from-[#FFF7E6] to-[#FFFBF2] border border-[#F8E2B0]">
-        <div className="w-11 h-11 rounded-[14px] bg-[#FDE9B8] flex items-center justify-center shrink-0">
+      <div className="flex items-center gap-3.5 mx-[18px] mt-3.5 px-4 py-3.5 rounded-lg bg-gradient-to-br from-[#FFF7E6] to-[#FFFBF2] border border-[#F8E2B0]">
+        <div className="w-11 h-11 rounded-lg bg-[#FDE9B8] flex items-center justify-center shrink-0">
           <Wrench className="w-5 h-5 text-[#92400E]" />
         </div>
         <div className="flex flex-col gap-0.5 flex-1 min-w-0">
-          <span className="text-[12.5px] text-[#92400E] font-bold">Prochain entretien</span>
-          <span className="text-[15px] font-extrabold leading-snug">
+          <span className="text-[12.5px] text-[#92400E] font-medium">Prochain entretien</span>
+          <span className="text-[15px] font-semibold leading-snug">
             {next.label} · {fmt(next.remainingKm)} km
           </span>
         </div>
@@ -894,7 +797,7 @@ function MaintenanceTab({ vehicle, actions }: { vehicle: Vehicle; actions: Vehic
           type="button"
           onClick={openMaintenance}
           disabled={!openMaintenance}
-          className="h-[34px] px-3 rounded-[11px] bg-[#0F1B3D] text-white text-[12.5px] font-bold hover:bg-[#1B2A57] disabled:opacity-50"
+          className="h-[34px] px-3 rounded-[11px] bg-[#17233B] text-white text-[12.5px] font-medium hover:bg-[#1B2A57] disabled:opacity-50"
         >
           Planifier
         </button>
@@ -908,8 +811,8 @@ function MaintenanceTab({ vehicle, actions }: { vehicle: Vehicle; actions: Vehic
           return (
             <div key={s.label} className="flex flex-col gap-1.5">
               <div className="flex justify-between text-sm">
-                <span className="font-bold">{s.label}</span>
-                <span className={warn ? 'text-[#92400E] font-bold' : 'text-[#5B6B8C] font-semibold'}>{fmt(s.remainingKm)} km restants</span>
+                <span className="font-medium">{s.label}</span>
+                <span className={warn ? 'text-[#92400E] font-medium' : 'text-[#5B6B8C] font-semibold'}>{fmt(s.remainingKm)} km restants</span>
               </div>
               <div className="h-[7px] rounded bg-[#EEF1F7]" role="progressbar" aria-label={s.label} aria-valuenow={Math.round(s.used * 100)} aria-valuemin={0} aria-valuemax={100}>
                 <div className="h-[7px] rounded" style={{ width: `${Math.round(s.used * 100)}%`, background: color }} />
@@ -926,13 +829,13 @@ function MaintenanceTab({ vehicle, actions }: { vehicle: Vehicle; actions: Vehic
           return (
             <div
               key={d.label}
-              className={`flex items-center gap-3 px-3.5 py-[11px] rounded-[14px] border ${
+              className={`flex items-center gap-3 px-3.5 py-[11px] rounded-lg border ${
                 expired ? 'bg-[#FDECEC] border-[#F8C9CB]' : 'bg-[#FFF7E6] border-[#F8E2B0]'
               }`}
             >
               {expired ? <ShieldAlert className="w-5 h-5 text-[#E5484D] shrink-0" /> : <FileText className="w-5 h-5 text-[#F59E0B] shrink-0" />}
               <div className="flex-1 flex flex-col min-w-0">
-                <span className="text-sm font-bold">{d.label}</span>
+                <span className="text-sm font-medium">{d.label}</span>
                 <span className={`text-[12.5px] ${expired ? 'text-[#B4343A]' : 'text-[#92400E]'}`}>
                   {expired ? `Expirée depuis ${-d.days} jour${-d.days > 1 ? 's' : ''}` : `Expire dans ${d.days} jours`}
                 </span>
@@ -941,7 +844,7 @@ function MaintenanceTab({ vehicle, actions }: { vehicle: Vehicle; actions: Vehic
                 type="button"
                 onClick={openDocuments}
                 disabled={!openDocuments}
-                className={`h-8 px-3 rounded-[10px] border bg-white text-[12.5px] font-bold disabled:opacity-50 ${
+                className={`h-8 px-3 rounded-[10px] border bg-white text-[12.5px] font-medium disabled:opacity-50 ${
                   expired ? 'border-[#F0A9AC] text-[#9B1C22] hover:bg-[#FDECEC]' : 'border-[#EBCB86] text-[#92400E] hover:bg-[#FFF7E6]'
                 }`}
               >
@@ -986,8 +889,8 @@ function AlertsTab({
   if (alerts.length === 0) {
     return (
       <>
-        <div className="mx-[18px] mt-4 px-4 py-6 rounded-[18px] border border-[#E3E9F4] text-center">
-          <p className="text-sm font-bold">Aucune alerte active</p>
+        <div className="mx-[18px] mt-4 px-4 py-6 rounded-lg border border-[#E3E9F4] text-center">
+          <p className="text-sm font-medium">Aucune alerte active</p>
           <p className="text-[12.5px] text-[#5B6B8C] mt-1">Ce véhicule n’a pas d’alerte en cours.</p>
         </div>
         <Cta
@@ -1017,18 +920,18 @@ function AlertsTab({
         {visible.map((a) => (
           <li
             key={a.id}
-            className={`flex gap-3 px-3.5 py-3 rounded-2xl border ${a.critical ? 'bg-[#FDECEC] border-[#F8C9CB]' : 'border-[#E3E9F4]'}`}
+            className={`flex gap-3 px-3.5 py-3 rounded-lg border ${a.critical ? 'bg-[#FDECEC] border-[#F8C9CB]' : 'border-[#E3E9F4]'}`}
           >
             <div
-              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                a.critical ? 'bg-[#E5484D] text-white' : a.group === 'documents' ? 'bg-[#EAF1FF] text-[#2F6BFF]' : 'bg-[#FEF3C7] text-[#B45309]'
+              className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                a.critical ? 'bg-[#E5484D] text-white' : a.group === 'documents' ? 'bg-[#F2F6FF] text-[#0848FE]' : 'bg-[#FEF3C7] text-[#B45309]'
               }`}
             >
               <AlertGlyph group={a.critical ? 'critique' : a.group} />
             </div>
             <div className="flex flex-col gap-0.5 flex-1 min-w-0">
               <div className="flex justify-between gap-2">
-                <span className={`text-sm truncate ${a.critical ? 'font-extrabold text-[#9B1C22]' : 'font-bold'}`}>{a.title}</span>
+                <span className={`text-sm truncate ${a.critical ? 'font-semibold text-[#9B1C22]' : 'font-medium'}`}>{a.title}</span>
                 <span className={`text-xs shrink-0 ${a.critical ? 'text-[#B4343A]' : 'text-[#5B6B8C]'}`}>{a.when}</span>
               </div>
               <span className={`text-[12.5px] ${a.critical ? 'text-[#B4343A]' : 'text-[#5B6B8C]'}`}>{a.message}</span>
@@ -1078,10 +981,10 @@ function FilterChip({ label, active, critical, onClick }: { label: string; activ
       onClick={onClick}
       className={`h-8 px-3 rounded-full text-[13px] inline-flex items-center gap-1 transition-colors ${
         active
-          ? 'bg-[#0F1B3D] text-white font-bold'
+          ? 'bg-[#17233B] text-white font-medium'
           : critical
-            ? 'border border-[#F8C9CB] bg-[#FDECEC] text-[#9B1C22] font-bold'
-            : 'border border-[#DCE3EF] bg-white text-[#5B6B8C] font-semibold hover:text-[#0F1B3D]'
+            ? 'border border-[#F8C9CB] bg-[#FDECEC] text-[#9B1C22] font-medium'
+            : 'border border-[#DCE3EF] bg-white text-[#5B6B8C] font-semibold hover:text-[#17233B]'
       }`}
     >
       {label}

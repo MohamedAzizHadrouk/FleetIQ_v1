@@ -13,15 +13,15 @@
 }
 
 @layer fleet-typography {
-  :where(body, body *) {
+  :where(body:not(:has(.front-office)), body:not(:has(.front-office)) *) {
     font-family: var(--fiq-text-font, var(--fiq-ui-font)) !important;
     font-weight: 400 !important;
     font-synthesis-weight: none;
   }
 
-  :where(body, body *)::before,
-  :where(body, body *)::after,
-  :where(input, textarea)::placeholder {
+  :where(body:not(:has(.front-office)), body:not(:has(.front-office)) *)::before,
+  :where(body:not(:has(.front-office)), body:not(:has(.front-office)) *)::after,
+  :where(body:not(:has(.front-office)) input, body:not(:has(.front-office)) textarea)::placeholder {
     font-weight: 400 !important;
   }
 

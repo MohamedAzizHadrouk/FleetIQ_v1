@@ -1,4 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState, createElement } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import './front-office.css';
+import './front-office-dark.css';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { MapView } from './components/MapView';
@@ -8,7 +10,6 @@ import { MapOverlayManagePanel } from './components/MapOverlayManagerDialog';
 import { LocationCreateModal } from './components/LocationCreateModal';
 import { OverlayAssignModal } from './components/OverlayAssignModal';
 import { RouteCreatePanel } from './components/RouteCreatePanel';
-import { DataTable } from './components/DataTable';
 import { ReportsContent } from './components/ReportsContent';
 import { Dashboard } from './components/Dashboard';
 import { ParcContent } from './components/ParcContent';
@@ -16,7 +17,6 @@ import { Vehicle, VehicleStatus } from './types';
 import { VehicleListPanel } from './components/VehicleListPanel';
 import { AlertsContent } from './components/AlertsContent';
 import { AIFleetDashboard } from './components/AIFleetDashboard';
-import { DashboardAlertsContent } from './components/DashboardAlertsContent';
 import { LoginPage } from './pages/LoginPage';
 import { SignUpPage } from './pages/SignUpPage';
 import { AccountsManagement } from './components/AccountsManagement';
@@ -43,11 +43,12 @@ import { addressNear } from './data/tunisia-places';
 import { iconKey, useVehicleIconOverrides } from './features/parc/vehicle-icon-overrides';
 import type { TrajectoryMapLayer } from './components/MapControls';
 import { defaultGeoVisibility } from './types/map-overlays';
-import type { VehicleCardActions } from './components/VehicleMapInfoCard';
+import { VehicleMapInfoCard, type VehicleCardActions } from './components/VehicleMapInfoCard';
 import type { TripReplayRequest } from './components/TripReplay';
 import { AssistantIcon } from './components/AssistantIcon';
 import { MonitoringCenterCard } from './components/MonitoringCenterCard';
 import { ensureAlertStore, getCriticalAlertVehicleIds } from './features/fleetiq/vehicle-card-data';
+import { getUnreadCount } from './features/alert-center/api/alert-api';
 
 type AppPhase = 'welcome' | 'module-selection' | 'login' | 'signup' | 'app';
 
@@ -428,56 +429,6 @@ const generateMockVehicles = (): Vehicle[] => {
 };
 
 const MOCK_VEHICLES = generateMockVehicles();
-// Mock alerts data (same as in Dashboard)
-const recentAlerts = [
-{
-  id: 1,
-  vehicle: 'Fleet-001',
-  type: 'Excès de vitesse',
-  message: '142 km/h détecté sur A1',
-  time: 'Il y a 5 min',
-  severity: 'critical',
-  isRead: false
-},
-{
-  id: 2,
-  vehicle: 'Fleet-003',
-  type: 'Niveau carburant bas',
-  message: 'Carburant à 12%',
-  time: 'Il y a 15 min',
-  severity: 'warning',
-  isRead: false
-},
-{
-  id: 3,
-  vehicle: 'Fleet-007',
-  type: 'Maintenance requise',
-  message: 'Révision dans 200 km',
-  time: 'Il y a 1h',
-  severity: 'info',
-  isRead: true
-},
-{
-  id: 4,
-  vehicle: 'Fleet-002',
-  type: 'Sortie de zone',
-  message: 'Véhicule hors géofence',
-  time: 'Il y a 2h',
-  severity: 'warning',
-  isRead: false
-},
-{
-  id: 5,
-  vehicle: 'Fleet-012',
-  type: 'Arrêt prolongé',
-  message: 'Arrêt depuis 3h',
-  time: 'Il y a 3h',
-  severity: 'info',
-  isRead: true
-}];
-
-// Calculate unread alerts count (fallback for non-alert sections)
-const defaultUnreadAlertsCount = recentAlerts.filter((a) => !a.isRead).length;
 
 interface ClientAppProps {
   onLogout?: () => void;
@@ -491,12 +442,36 @@ export function ClientApp({ onLogout }: ClientAppProps) {
   return <AppShell onLogout={onLogout} />;
 }
 
+const themeKey = 'fleetiq.frontoffice.theme';
+
+function initialDarkMode() {
+  try {
+    const saved = localStorage.getItem(themeKey);
+    if (saved === 'light' || saved === 'dark') return saved === 'dark';
+  } catch {
+    // Storage may be disabled in a private browser session.
+  }
+  return typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches;
+}
+
 function AppShell({ onLogout }: ClientAppProps) {
+  const [darkMode, setDarkMode] = useState(initialDarkMode);
+  const toggleTheme = () => {
+    setDarkMode(!darkMode);
+    try {
+      localStorage.setItem(themeKey, darkMode ? 'light' : 'dark');
+    } catch {
+      // The switch still works for the current session.
+    }
+  };
   const [phase, setPhase] = useState<AppPhase>('app');
   // The unified application shell has already authenticated the client profile.
   const [, setIsAuthenticated] = useState(true);
   const [activeSection, setActiveSection] = useState('suivie');
-  const [alertUnreadCount, setAlertUnreadCount] = useState(defaultUnreadAlertsCount);
+  const [alertUnreadCount, setAlertUnreadCount] = useState(() => {
+    ensureAlertStore(MOCK_VEHICLES);
+    return getUnreadCount();
+  });
   const [historyVehicleIds, setHistoryVehicleIds] = useState<string[]>([]);
   const [reportVehicleId, setReportVehicleId] = useState<string | null>(null);
   const [alertConfigVehicleId, setAlertConfigVehicleId] = useState<
@@ -558,7 +533,6 @@ function AppShell({ onLogout }: ClientAppProps) {
   const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(
     null
   );
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isVehicleListCollapsed, setIsVehicleListCollapsed] = useState(false);
   const [suivieFilteredVehicleIds, setSuivieFilteredVehicleIds] = useState<
     string[] | null
@@ -627,7 +601,6 @@ function AppShell({ onLogout }: ClientAppProps) {
   // Monitoring Center starts collapsed so the map stays clear
   const [isMonitoringCollapsed, setIsMonitoringCollapsed] = useState(true);
   const criticalVehicleCount = useMemo(() => {
-    ensureAlertStore(MOCK_VEHICLES);
     // Same rule as the map markers: offline vehicles are never drawn in the alert colour
     const ids = getCriticalAlertVehicleIds();
     return MOCK_VEHICLES.filter((v) => ids.has(v.id) && v.status !== 'offline').length;
@@ -717,19 +690,12 @@ function AppShell({ onLogout }: ClientAppProps) {
     [mapOverlays]
   );
 
-  // Inject Leaflet CSS
-  useEffect(() => {
-    const link = document.createElement('link');
-    link.rel = 'stylesheet';
-    link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
-    document.head.appendChild(link);
-    return () => {
-      document.head.removeChild(link);
-    };
-  }, []);
-
-  /** The vehicle card opens only from a click on a vehicle icon on the map */
+  /** The docked detail panel shares the selection with the list and map. */
   const [vehicleCardOpen, setVehicleCardOpen] = useState(false);
+  const detailTrigger = useRef<HTMLElement | null>(null);
+  const detailVehicle = vehicleCardOpen
+    ? displayedVehicles.find((vehicle) => vehicle.id === selectedVehicleId)
+    : undefined;
   /** Small essentials card above the marker (first step after a click on the map) */
   const [quickCardOpen, setQuickCardOpen] = useState(false);
 
@@ -763,7 +729,7 @@ function AppShell({ onLogout }: ClientAppProps) {
     [selectedVehicleId]
   );
 
-  /** Was the vehicle list open before a map marker hid it? Restored when the card closes. */
+  /** Remember when a trip or a wide table was hidden to make room for the card. */
   const [listHiddenByCard, setListHiddenByCard] = useState(false);
 
   /** Marker click on the map: show the small essentials card above the vehicle */
@@ -772,23 +738,35 @@ function AppShell({ onLogout }: ClientAppProps) {
       if (vehicle.id !== selectedVehicleId) {
         setTripReplay(null);
         setTrackingPath(null);
-        setVehicleCardOpen(false);
       }
+      setVehicleCardOpen(false);
       setSelectedVehicleId(vehicle.id);
       setQuickCardOpen(true);
     },
     [selectedVehicleId]
   );
 
-  /** "Plus de détails": dock the full card top-left and hide the left list for a clear view */
-  const openVehicleDetails = useCallback(() => {
+  const openVehicleDetails = useCallback((vehicle?: Vehicle) => {
+    const selected = vehicle ?? displayedVehicles.find((v) => v.id === selectedVehicleId);
+    if (!selected) return;
+    detailTrigger.current = vehicle && document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
+    setMapCenterZoom(16);
+    setMapCenter(selected.coordinates);
+    if (vehicle) {
+      setSelectedVehicleId(vehicle.id);
+      setTripReplay(null);
+      setTrackingPath(null);
+      setTrajectoryFocus(null);
+    }
     setQuickCardOpen(false);
     setVehicleCardOpen(true);
-    if (!isVehicleListCollapsed) {
+    if (!isVehicleListCollapsed && !document.querySelector('[data-compact-fleet]')) {
       setIsVehicleListCollapsed(true);
       setListHiddenByCard(true);
     }
-  }, [isVehicleListCollapsed]);
+  }, [displayedVehicles, selectedVehicleId, isVehicleListCollapsed]);
 
   const handleTrajectoryFocus = useCallback((focus: TrajectoryFocus | null) => {
     setTrajectoryFocus(focus);
@@ -833,6 +811,11 @@ function AppShell({ onLogout }: ClientAppProps) {
   }, [isVehicleListCollapsed]);
 
   const handleCloseVehicleCard = useCallback(() => {
+    const trigger = detailTrigger.current;
+    if (trigger && document.activeElement?.closest('.vehicle-dock')) {
+      requestAnimationFrame(() => trigger.focus({ preventScroll: true }));
+    }
+    detailTrigger.current = null;
     setTrajectoryFocus(null);
     setSelectedVehicleId(null);
     setVehicleCardOpen(false);
@@ -893,6 +876,12 @@ function AppShell({ onLogout }: ClientAppProps) {
       setListHiddenByCard(true);
     }
   }, [isVehicleListCollapsed]);
+  const revealMapOnMobile = useCallback(() => {
+    if (!window.matchMedia('(max-width: 1023px)').matches) return;
+    setIsVehicleListCollapsed(true);
+    setVehicleCardOpen(false);
+    setListHiddenByCard(false);
+  }, []);
   const vehicleCardActions = useMemo<VehicleCardActions>(
     () => ({
       // Trajets tab: draw the chosen trip and frame it beside the card
@@ -917,11 +906,16 @@ function AppShell({ onLogout }: ClientAppProps) {
           path: trip.path,
         });
       },
-      onFollowLive: (vehicle) => handleFocusVehicleOnMap(vehicle, 17),
-      onShowTrack: (vehicle, trip) =>
+      onFollowLive: (vehicle) => {
+        revealMapOnMobile();
+        handleFocusVehicleOnMap(vehicle, 17);
+      },
+      onShowTrack: (vehicle, trip) => {
+        revealMapOnMobile();
         handleShowTrajectoryTrack(
           buildMockTrajectoryPath(vehicle, trip ? 8 + (trip.km % 8) : 12)
-        ),
+        );
+      },
       onOpenReport: (vehicle) => handleOpenDetailedReport(vehicle.id),
       onOpenMaintenance: () => openParc('maintenance'),
       onOpenDocuments: () => openParc('documents'),
@@ -933,7 +927,7 @@ function AppShell({ onLogout }: ClientAppProps) {
         setActiveSection('alert_history');
       },
     }),
-    [handleFocusVehicleOnMap, handleShowTrajectoryTrack, handleOpenDetailedReport, openParc, setFitBoundsPoints, hideListForTrip]
+    [handleFocusVehicleOnMap, handleShowTrajectoryTrack, handleOpenDetailedReport, openParc, setFitBoundsPoints, hideListForTrip, revealMapOnMobile]
   );
 
   if (phase === 'welcome') {
@@ -995,10 +989,14 @@ function AppShell({ onLogout }: ClientAppProps) {
       setActiveTab('rapports');
     }
   };
-  const handleToggleSidebar = () => {
-    setIsSidebarCollapsed(!isSidebarCollapsed);
-  };
   const handleToggleVehicleList = () => {
+    if (isVehicleListCollapsed) {
+      if (listHiddenByCard || !window.matchMedia('(min-width: 1024px)').matches) {
+        setVehicleCardOpen(false);
+        setListHiddenByCard(false);
+      }
+      setQuickCardOpen(false);
+    }
     setIsVehicleListCollapsed(!isVehicleListCollapsed);
   };
   const handleToggleMonitoring = () => {
@@ -1011,6 +1009,7 @@ function AppShell({ onLogout }: ClientAppProps) {
   {
     // Switch to suivie section
     setActiveSection('suivie');
+    revealMapOnMobile();
     setActiveTab('suivie');
     // Select the vehicle
     setSelectedVehicleId(vehicleId);
@@ -1030,18 +1029,20 @@ function AppShell({ onLogout }: ClientAppProps) {
 
   }
   return (
-    <div className="flex flex-col h-screen w-full bg-slate-50 text-slate-900 overflow-hidden font-sans">
+    <div className={`front-office ${darkMode ? 'dark' : 'light'} flex flex-col h-dvh w-full bg-[#F2F6FF] text-slate-900 overflow-hidden`}>
       {/* Top Navigation */}
       <TopBar
+        darkMode={darkMode}
+        onToggleTheme={toggleTheme}
         activeSection={activeSection}
         onSectionChange={handleSectionChange}
-        unreadAlertsCount={activeSection === 'alertes' ? alertUnreadCount : defaultUnreadAlertsCount}
+        unreadAlertsCount={alertUnreadCount}
         hideBadges={hideBadges}
         onToggleHideBadges={() => setHideBadges(!hideBadges)}
         onLogout={onLogout} />
       
 
-      <div className="flex-1 relative overflow-hidden">
+      <div className="flex-1 relative min-h-0 overflow-hidden lg:ml-16">
         {activeSection === 'dashboard' ?
         // Dashboard View
         <Dashboard
@@ -1053,7 +1054,7 @@ function AppShell({ onLogout }: ClientAppProps) {
         <ParcContent key={parcMenu ?? 'parc'} initialMenu={parcMenu} /> :
         activeSection === 'gestion_sinistres' ?
         // Gestion Sinistres View
-        <GestionSinistres vehicles={MOCK_VEHICLES} /> :
+        <GestionSinistres /> :
         activeSection === 'alertes' ?
         // Alertes View
         <AlertsContent
@@ -1137,14 +1138,13 @@ function AppShell({ onLogout }: ClientAppProps) {
               selectedVehicleId={selectedVehicleId}
               onSelectVehicle={handleMapVehicleSelect}
               onDeselectVehicle={handleCloseVehicleCard}
-              showVehicleCard={vehicleCardOpen}
+              showVehicleCard={!!detailVehicle}
               showVehicleQuickCard={quickCardOpen}
               onOpenVehicleDetails={openVehicleDetails}
               mapCenter={mapCenter}
               mapCenterZoom={mapCenterZoom}
               trackingPath={trackingPath}
               fleetVehicles={trackedVehicles}
-              vehicleCardActions={vehicleCardActions}
               tripReplay={tripReplay}
               trajectoryFocus={trajectoryFocus}
               trajectoryLayers={shownTrajectoryLayers}
@@ -1275,13 +1275,20 @@ function AppShell({ onLogout }: ClientAppProps) {
               <button
                 type="button"
                 aria-label="Fermer le panneau"
-                className="fixed inset-0 bg-black/40 z-30 lg:hidden"
+                className="absolute inset-0 bg-black/40 z-30 lg:hidden"
                 onClick={handleCloseLeftPanel}
               />
             )}
 
             {/* Left: Forms | Route via | Gestion | Vehicle List */}
-            <div data-left-panel className="fixed inset-y-0 left-0 z-40 w-full lg:absolute lg:z-30 lg:w-auto">
+            <div
+              data-left-panel
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && detailVehicle && !event.defaultPrevented &&
+                  !(event.target instanceof HTMLInputElement)) handleCloseVehicleCard();
+              }}
+              className={`absolute inset-y-0 left-0 z-[55] lg:z-30 flex max-w-full lg:w-auto ${leftPanelOpen || detailVehicle ? 'w-full' : 'w-0 pointer-events-none'}`}
+            >
               {mapOverlays.routeCreateOpen ? (
                 <RouteCreatePanel
                   open={mapOverlays.routeCreateOpen}
@@ -1514,6 +1521,10 @@ function AppShell({ onLogout }: ClientAppProps) {
                   vehicles={trackedVehicles}
                   selectedVehicleId={selectedVehicleId}
                   onSelectVehicle={handleVehicleSelect}
+                  onOpenVehicleDetails={openVehicleDetails}
+                  onStatusFilterChange={setStatusFilter}
+                  onTableOpen={handleCloseVehicleCard}
+                  forceTable={!!activeTour}
                   isCollapsed={isVehicleListCollapsed}
                   onToggleCollapse={handleToggleVehicleList}
                   onFilteredVehicleIdsChange={setSuivieFilteredVehicleIds}
@@ -1545,10 +1556,19 @@ function AppShell({ onLogout }: ClientAppProps) {
                   }}
                 />
               )}
+              {detailVehicle && !placingGeoOnly && !mapOverlays.routeCreateOpen &&
+                !mapOverlays.geofenceModalOpen && !mapOverlays.locationFormOpen &&
+                !hasOverlayPanel && !mapOverlays.manageDialog && (
+                <VehicleMapInfoCard
+                  vehicle={detailVehicle}
+                  onClose={handleCloseVehicleCard}
+                  actions={vehicleCardActions}
+                />
+              )}
             </div>
 
             {/* Right: Monitoring Center Card (Floating Overlay) */}
-            <div className="absolute right-2 bottom-2 lg:right-4 lg:bottom-4 z-50">
+            <div className="absolute right-2 bottom-5 lg:right-4 z-50">
               <MonitoringCenterCard
               isCollapsed={isMonitoringCollapsed}
               onToggleCollapse={handleToggleMonitoring}
@@ -1561,34 +1581,16 @@ function AppShell({ onLogout }: ClientAppProps) {
               onOpenAlerts={() => setActiveSection('alertes')} />
             </div>
 
-            {/* AI Chat Button - Positioned above Monitoring Center */}
-            {!isAIChatOpen &&
-          <button
-            type="button"
-            aria-label="Ouvrir l’assistant TUNAVI"
-            onClick={() => setIsAIChatOpen(true)}
-            className="absolute right-2 bottom-16 lg:right-4 lg:bottom-[100px] group z-30 rounded-[18px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#2F6BFF]">
-
-                <div className="relative">
-                  <div className="relative w-12 h-12 lg:w-14 lg:h-14 rounded-[17px] shadow-[0_10px_24px_rgba(47,107,255,0.35)] transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:scale-105">
-                    <AssistantIcon variant="tile" size={56} className="w-full h-full" />
-                  </div>
-
-                  {/* Online indicator */}
-                  <span className="absolute -top-0.5 -right-0.5 w-3.5 h-3.5 bg-[#16A34A] rounded-full border-2 border-white" />
-                </div>
-
-                {/* Tooltip */}
-                <div className="absolute bottom-full right-0 mb-2 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none">
-                  <div className="bg-slate-900 text-white text-xs font-medium px-3 py-2 rounded-lg whitespace-nowrap shadow-xl">
-                    Assistant TUNAVI
-                    <div className="absolute top-full right-4 -mt-1">
-                      <div className="border-4 border-transparent border-t-slate-900" />
-                    </div>
-                  </div>
-                </div>
+            {!isAIChatOpen && (
+              <button
+                type="button"
+                aria-label="Ouvrir l’assistant TUNAVI"
+                onClick={() => setIsAIChatOpen(true)}
+                title="Assistant TUNAVI"
+                className="absolute right-2 bottom-[76px] lg:right-4 z-30 grid size-11 place-items-center rounded-lg border border-slate-200 bg-white text-primary shadow-sm hover:bg-primary-50">
+                <AssistantIcon size={24} />
               </button>
-          }
+            )}
 
             <TrackingTour
               run={activeTour === 'tracking'}

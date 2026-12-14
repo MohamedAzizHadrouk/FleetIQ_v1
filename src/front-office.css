@@ -1,0 +1,144 @@
+/* The demo shares a root with the back office. Include front-office portals
+   (Leaflet, Radix, dialogs) only while the client workspace is mounted. */
+body:has(.front-office) {
+  --fiq-ui-font: 'Poppins', system-ui, sans-serif;
+  --fiq-font: var(--fiq-ui-font);
+  --fiq-blue: #0848fe;
+  --fiq-selected: var(--fiq-blue);
+  --fiq-surface-alt: #f2f6ff;
+  --primary: 224 99% 51%;
+  --ring: var(--primary);
+}
+
+body:has(.front-office),
+body:has(.front-office) :is(.fiq-font, .font-sans, .leaflet-container, .leaflet-popup-content) {
+  font-family: var(--fiq-text-font, var(--fiq-ui-font));
+}
+
+.front-office :is(button, a, input, select, textarea):focus-visible {
+  outline: 2px solid #0848fe;
+  outline-offset: 2px;
+}
+.front-office > nav button:focus-visible {
+  outline-offset: -3px;
+}
+
+.front-office .vehicle-dock {
+  width: clamp(344px, 27vw, 388px);
+  height: 100%;
+  flex: none;
+  border-right: 1px solid #dce3ef;
+  box-shadow: 2px 0 5px rgb(27 52 92 / 5%);
+}
+
+.vehicle-dock :is(button, a):focus-visible {
+  outline-offset: -2px;
+}
+.vehicle-dock [role='tabpanel']:focus-visible {
+  outline: 2px solid #0848fe;
+  outline-offset: -2px;
+}
+
+/* Keep the collapsed-list handle at the right edge of the entire dock. */
+.front-office [data-left-panel]:has(.vehicle-dock) > :has(> [data-tour='panel-toggle']) {
+  position: static;
+}
+.front-office [data-left-panel]:has(.vehicle-dock) > * > [data-tour='panel-toggle'] {
+  left: 100%;
+}
+
+.vehicle-dock [role='tabpanel'] {
+  scroll-padding-bottom: 76px;
+  scrollbar-width: thin;
+  scrollbar-color: #c8d3e8 transparent;
+}
+
+.front-office .leaflet-container {
+  isolation: isolate;
+}
+.front-office.light {
+  --vehicle-cluster-bg: white;
+  --vehicle-cluster-border: var(--fiq-blue);
+  --vehicle-cluster-text: var(--fiq-navy, #0f1b3d);
+}
+/* Keep the basemap's native colours and dim only the tiles at night. */
+body:has(.front-office.dark) .leaflet-tile-pane {
+  filter: brightness(.9);
+}
+.fleet-map-nav {
+  right: 16px;
+  top: max(310px, 46%);
+  flex-direction: column;
+}
+.fleet-map-nav > button {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+}
+.fleet-map-nav > button + button {
+  border-top: 1px solid #e3e9f4;
+}
+.fleet-map-nav > button:enabled:hover {
+  color: #0848fe;
+  background: #f2f6ff;
+}
+.front-office .fleet-map-nav > button:focus-visible {
+  outline-offset: -2px;
+}
+.fleet-map-nav > button:disabled {
+  opacity: 0.4;
+}
+@media (max-height: 670px) {
+  .fleet-map-nav {
+    top: 16px;
+    right: 80px;
+    flex-direction: row;
+  }
+  .fleet-map-nav > button + button {
+    border-top: none;
+    border-left: 1px solid #e3e9f4;
+  }
+}
+@media (max-width: 639px) {
+  .fleet-map-nav {
+    right: 8px;
+  }
+  .fleet-map-nav > button {
+    width: 44px;
+    height: 44px;
+  }
+}
+@media (max-height: 670px) and (max-width: 639px) {
+  .fleet-map-nav {
+    top: 10px;
+    right: 68px;
+  }
+}
+
+@media (max-width: 1023px) {
+  .front-office [data-left-panel]:has(.vehicle-dock) > :not(.vehicle-dock) {
+    display: none;
+  }
+  .front-office .vehicle-dock {
+    width: 100%;
+  }
+  .front-office .vehicle-dock [role='tablist'] {
+    justify-content: space-around;
+  }
+  .front-office .vehicle-dock button {
+    min-height: 44px;
+  }
+  .front-office .vehicle-dock button[role='switch'] {
+    min-height: 24px;
+  }
+}
+
+@media (max-width: 359px) {
+  .vehicle-dock [role='tablist'] {
+    padding-inline: 6px;
+  }
+  .vehicle-dock [role='tab'] {
+    font-size: 12px;
+  }
+}

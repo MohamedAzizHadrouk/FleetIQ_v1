@@ -32,10 +32,10 @@ export interface TrajectoryMapLayer {
 }
 
 const toolbarBtn =
-  'h-9 w-9 sm:h-10 sm:w-10 inline-flex items-center justify-center rounded-xl border transition-colors';
+  'h-11 w-11 sm:h-10 sm:w-10 inline-flex items-center justify-center transition-colors focus-visible:-outline-offset-2';
 const toolbarIdle =
-  'border-slate-200 bg-white text-slate-700 hover:bg-slate-50';
-const toolbarActive = 'border-blue-200 bg-blue-50 text-blue-700';
+  'bg-white text-slate-700 hover:bg-primary-50 hover:text-primary';
+const toolbarActive = 'bg-primary-50 text-primary';
 
 function overlayKindLabel(kind: MapOverlay['kind']): string {
   if (kind === 'geofence') return 'Géopérage';
@@ -376,7 +376,7 @@ export function MapControls({
           <SlidersHorizontal className="w-5 h-5" />
         </button>
       ) : (
-        <div data-tour="map-controls" className="flex flex-col items-center gap-1 bg-white/95 backdrop-blur-xl rounded-2xl p-1.5 shadow-lg border border-slate-200">
+        <div data-tour="map-controls" className="flex flex-col items-center divide-y divide-slate-200 bg-white rounded-lg shadow-sm border border-slate-200 [&>div:first-child>button]:rounded-t-lg [&>button:last-child]:rounded-b-lg">
           <div className="relative">
             <button
               type="button"
@@ -503,8 +503,8 @@ export function MapControls({
               className={`${toolbarBtn} ${
                 openMenu === 'layers' ? toolbarActive : toolbarIdle
               }`}
-              title="Map Layer"
-              aria-label="Map Layer"
+              title="Fond de carte"
+              aria-label="Fond de carte"
               aria-expanded={openMenu === 'layers'}
             >
               <Layers className="w-5 h-5" />

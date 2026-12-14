@@ -7,7 +7,7 @@ import {
 } from '@/features/fleetiq/vehicle-sprite';
 
 /** Ignition state: contact ON while moving or idling at 0 km/h; OFF when stopped or offline */
-export function isContactOn(vehicle: Pick<Vehicle, 'status'>): boolean {
+function isContactOn(vehicle: Pick<Vehicle, 'status'>): boolean {
   return vehicle.status === 'active' || vehicle.status === 'idle';
 }
 
@@ -16,7 +16,7 @@ export function ContactTag({ vehicle, size = 'md' }: { vehicle: Pick<Vehicle, 's
   const on = isContactOn(vehicle);
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-full font-bold whitespace-nowrap ${
+      className={`inline-flex items-center gap-1 rounded font-medium whitespace-nowrap ${
         size === 'sm' ? 'px-2 py-[2px] text-[11px]' : 'px-[9px] py-[3px] text-xs'
       } ${on ? 'bg-[#DCFCE7] text-[#166534]' : 'bg-[#F0F3F9] text-[#5B6B8C]'}`}
       title={on ? 'Contact mis' : 'Contact coupé'}
@@ -54,12 +54,12 @@ export function VehicleQuickCard({
     <div
       role="dialog"
       aria-label={`Aperçu du véhicule ${title}`}
-      className="fiq-font relative w-[264px] rounded-2xl bg-white text-[#0F1B3D] border border-[#E3E9F4] shadow-[0_12px_28px_rgba(15,27,61,0.16)]"
+      className="fiq-font relative w-[264px] max-w-[calc(100vw-24px)] rounded-lg bg-white text-[#17233B] border border-[#E3E9F4] shadow-[0_12px_28px_rgba(15,27,61,0.16)]"
     >
       <div className="px-3.5 pt-3 pb-3">
         <div className="flex items-start gap-2">
           <div className="flex-1 min-w-0">
-            <div className="text-[15px] font-extrabold leading-tight truncate">{title}</div>
+            <div className="text-[15px] font-semibold leading-tight truncate">{title}</div>
             <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
               <ContactTag vehicle={vehicle} size="sm" />
               <span className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#5B6B8C]">
@@ -72,7 +72,7 @@ export function VehicleQuickCard({
             type="button"
             aria-label="Fermer"
             onClick={onClose}
-            className="w-7 h-7 -mr-1 -mt-0.5 rounded-lg inline-flex items-center justify-center text-[#8A94A6] hover:bg-[#F0F3F9] hover:text-[#0F1B3D] transition-colors"
+            className="w-7 h-7 -mr-1 -mt-0.5 rounded-lg inline-flex items-center justify-center text-[#626F85] hover:bg-[#F0F3F9] hover:text-[#17233B] transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
@@ -80,17 +80,17 @@ export function VehicleQuickCard({
 
         <dl className="mt-3 space-y-2 text-[12.5px]">
           <div className="flex items-start gap-2">
-            <MapPin className="w-3.5 h-3.5 mt-[2px] text-[#2F6BFF] shrink-0" />
+            <MapPin className="w-3.5 h-3.5 mt-[2px] text-[#0848FE] shrink-0" />
             <dt className="sr-only">Position</dt>
-            <dd className="text-[#0F1B3D] leading-snug line-clamp-2">{vehicle.location || '—'}</dd>
+            <dd className="text-[#17233B] leading-snug line-clamp-2">{vehicle.location || '—'}</dd>
           </div>
           <div className="flex items-center gap-2">
-            <Gauge className="w-3.5 h-3.5 text-[#2F6BFF] shrink-0" />
+            <Gauge className="w-3.5 h-3.5 text-[#0848FE] shrink-0" />
             <dt className="text-[#5B6B8C]">Vitesse</dt>
-            <dd className="ml-auto font-bold tabular-nums">{speed} km/h</dd>
+            <dd className="ml-auto font-medium tabular-nums">{speed} km/h</dd>
           </div>
           <div className="flex items-center gap-2">
-            <Clock className="w-3.5 h-3.5 text-[#2F6BFF] shrink-0" />
+            <Clock className="w-3.5 h-3.5 text-[#0848FE] shrink-0" />
             <dt className="text-[#5B6B8C]">Date / heure</dt>
             <dd className="ml-auto font-semibold tabular-nums text-[#5B6B8C]">
               {formatUpdate(vehicle.timestamp ?? vehicle.lastUpdate)}
@@ -101,7 +101,7 @@ export function VehicleQuickCard({
         <button
           type="button"
           onClick={onDetails}
-          className="mt-3 w-full h-9 rounded-xl bg-[#EAF1FF] text-[#2F6BFF] text-[13px] font-bold inline-flex items-center justify-center gap-1 hover:bg-[#DCE8FF] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2F6BFF]"
+          className="mt-3 w-full h-10 rounded-md bg-[#0848FE] text-white text-[13px] font-medium inline-flex items-center justify-center gap-1 hover:bg-[#0039D0] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#0848FE]"
         >
           Plus de détails
           <ChevronRight className="w-4 h-4" />

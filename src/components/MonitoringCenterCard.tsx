@@ -1,7 +1,7 @@
 import { Activity, AlertTriangle, ChevronDown, ChevronRight, Navigation, Power, Square, Wifi, WifiOff, X } from 'lucide-react';
 import type { ComponentType } from 'react';
 import type { VehicleStatus } from '@/types';
-import { FIQ, FIQ_STATUS_COLOR, FIQ_STATUS_LABEL, type FleetiqMarkerStatus } from '@/features/fleetiq/vehicle-sprite';
+import { FIQ_STATUS_COLOR, FIQ_STATUS_LABEL, type FleetiqMarkerStatus } from '@/features/fleetiq/vehicle-sprite';
 
 /**
  * Floating fleet summary on the tracking map. Uses the same statuses, colours and
@@ -53,27 +53,12 @@ export function MonitoringCenterCard({
         type="button"
         onClick={onToggleCollapse}
         aria-expanded={false}
-        aria-label="Ouvrir le Monitoring Center"
-        className="fiq-font group flex items-center gap-2.5 h-12 pl-3 pr-3.5 rounded-2xl bg-white text-[#0F1B3D] border border-[#E3E9F4] shadow-[0_10px_24px_rgba(15,27,61,0.16)] hover:shadow-[0_12px_28px_rgba(15,27,61,0.22)] transition-shadow focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2F6BFF]"
+        aria-label={`État de la flotte, ${shownOnMap} véhicules sur ${total} visibles sur la carte`}
+        className="fiq-font flex h-11 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-[13px] font-medium text-slate-800 shadow-sm hover:text-primary"
       >
-        <span className="w-8 h-8 rounded-[10px] bg-[#EAF1FF] text-[#2F6BFF] flex items-center justify-center">
-          <Activity className="w-4 h-4" />
-        </span>
-        <span className="text-[15px] font-extrabold tabular-nums">{total}</span>
-        <span className="flex items-center gap-1.5" aria-hidden>
-          {ROWS.map((r) => (
-            <span key={r.status} className="flex items-center gap-1 text-xs font-bold text-[#5B6B8C] tabular-nums">
-              <span className="w-2 h-2 rounded-full" style={{ background: statusColor(r.marker) }} />
-              {statusCounts[r.status]}
-            </span>
-          ))}
-          {criticalCount > 0 && (
-            <span className="flex items-center gap-1 text-xs font-bold text-[#9B1C22] tabular-nums">
-              <span className="w-2 h-2 rounded-full" style={{ background: FIQ.alert }} />
-              {criticalCount}
-            </span>
-          )}
-        </span>
+        <Activity size={18} aria-hidden />
+        État de la flotte
+        <span className="tabular-nums text-slate-600">{shownOnMap}/{total}</span>
       </button>
     );
   }
@@ -82,7 +67,7 @@ export function MonitoringCenterCard({
 
   return (
     <section
-      aria-label="Monitoring Center"
+      aria-label="État de la flotte"
       className="fiq-font w-[min(320px,calc(100vw-2rem))] rounded-[22px] bg-white text-[#0F1B3D] border border-[#E3E9F4] shadow-[0_24px_48px_rgba(15,27,61,0.18)] overflow-hidden"
     >
       {/* Header */}
@@ -91,7 +76,7 @@ export function MonitoringCenterCard({
           <Activity className="w-[18px] h-[18px]" />
         </span>
         <div className="flex-1 min-w-0">
-          <h2 className="text-[15px] font-extrabold leading-tight">Monitoring Center</h2>
+          <h2 className="text-base font-semibold leading-tight">État de la flotte</h2>
           <p className="text-xs text-[#5B6B8C]">
             <span className="font-bold text-[#0F1B3D] tabular-nums">{shownOnMap}</span> / {total} sur la carte
           </p>
@@ -100,7 +85,7 @@ export function MonitoringCenterCard({
           type="button"
           onClick={onToggleCollapse}
           aria-expanded
-          aria-label="Réduire le Monitoring Center"
+          aria-label="Réduire l’état de la flotte"
           className="w-9 h-9 rounded-xl bg-[#F0F3F9] text-[#0F1B3D] flex items-center justify-center hover:bg-[#E3E9F4] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2F6BFF]"
         >
           <ChevronDown className="w-[18px] h-[18px]" />
