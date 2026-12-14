@@ -3,7 +3,7 @@ import { Bar, BarChart, CartesianGrid, Cell, LabelList, Pie, PieChart, Responsiv
 import { LayoutGrid, Table2 } from 'lucide-react';
 import { FOCUS, TRANSITION } from '../../ui/focus';
 import type { ClientInfo } from '../../../utils/clientsKpis';
-import { isExpiring, type ActivityBucket, type ClientState } from './cells';
+import type { ActivityBucket, ClientState } from './cells';
 import { ClientsBiInsights } from './ClientsBiInsights';
 import { clientGroup } from './clientScopes';
 
@@ -17,10 +17,9 @@ type OwnerStat = {
   equipments: number;
   connected: number;
   blocked: number;
-  expiring: number;
 };
 
-export type NetworkMetric = 'clients' | 'assigned' | 'connected' | 'offline' | 'blocked' | 'expiring';
+export type NetworkMetric = 'clients' | 'assigned' | 'connected' | 'offline' | 'blocked';
 
 type Props = {
   /** Comptes de la vue sélectionnée avant filtre de propriétaire ou de réseau. */
@@ -30,7 +29,6 @@ type Props = {
   singleNetwork: boolean;
   onMetric: (owner: string, metric: NetworkMetric) => void;
   onStatusOwner: (owner: string, status: ClientState) => void;
-  expiryWindow: number;
   asOf: Date;
   onActivity: (a: ActivityBucket) => void;
   onMonth: (ym: string) => void;
@@ -38,7 +36,7 @@ type Props = {
 };
 
 /** Vue BI de Gestion Clients : répartition réseau par propriétaire. */
-export function ClientsBiPanel({ rows, owner, byReseller, singleNetwork, onMetric, onStatusOwner, expiryWindow, asOf, onActivity, onMonth, onEquipmentClient }: Props) {
+export function ClientsBiPanel({ rows, owner, byReseller, singleNetwork, onMetric, onStatusOwner, asOf, onActivity, onMonth, onEquipmentClient }: Props) {
   const [view, setView] = useState<'cards' | 'table'>('cards');
 
   const stats = useMemo<OwnerStat[]>(() => {
@@ -47,7 +45,7 @@ export function ClientsBiPanel({ rows, owner, byReseller, singleNetwork, onMetri
       const group = clientGroup(i, byReseller);
       const s =
         map.get(group) ??
-        { owner: group, color: '', clients: 0, equipments: 0, connected: 0, blocked: 0, expiring: 0 };
+        { owner: group, color: '', clients: 0, equipments: 0, connected: 0, blocked: 0 };
       s.clients += 1;
       // Revendeur : ses équipements couvrent tout son réseau → on ne les recompte pas (déjà portés par ses clients)
       if (i.client.type !== 'Revendeur') {
@@ -55,22 +53,19 @@ export function ClientsBiPanel({ rows, owner, byReseller, singleNetwork, onMetri
         s.connected += i.connected;
       }
       if (!i.active) s.blocked += 1;
-      if (isExpiring(i, expiryWindow)) s.expiring += 1;
       map.set(group, s);
     }
     return Array.from(map.values())
       .sort((a, b) => (a.owner.startsWith('Tunav') ? -1 : b.owner.startsWith('Tunav') ? 1 : b.clients - a.clients))
       .map((s, k) => ({ ...s, color: OWNER_COLORS[k % OWNER_COLORS.length] }));
-  }, [rows, expiryWindow, byReseller]);
+  }, [rows, byReseller]);
 
-  const scopedRows = useMemo(() => (owner ? rows.filter((i) => clientGroup(i, byReseller) === owner) : rows), [rows, owner, byReseller]);
   const total = rows.length;
   const isDirectTunav = singleNetwork && !byReseller;
   const showTableTab = !singleNetwork || isDirectTunav;
   const showCharts = !singleNetwork && view === 'cards';
 
   const maxBlockedPct = Math.max(1, ...stats.map((s) => (s.clients ? s.blocked / s.clients : 0)));
-  const maxExp = Math.max(1, ...stats.map((s) => s.expiring));
   const pctOf = (a: number, b: number) => (b ? Math.round((a * 100) / b) : 0);
 
   return (
@@ -163,17 +158,14 @@ export function ClientsBiPanel({ rows, owner, byReseller, singleNetwork, onMetri
           </div>
         ) : null}
 
-        {view === 'cards' && (
+        {isDirectTunav && view === 'cards' && (
           <ClientsBiInsights
-            rows={scopedRows}
+            rows={rows}
             asOf={asOf}
             onActivity={onActivity}
             onMonth={onMonth}
             onEquipmentClient={onEquipmentClient}
-            owner={owner}
-            byReseller={byReseller}
             onStatusOwner={onStatusOwner}
-            ownerColor={new Map(stats.map((x) => [x.owner, x.color]))}
           />
         )}
 
@@ -188,7 +180,6 @@ export function ClientsBiPanel({ rows, owner, byReseller, singleNetwork, onMetri
                   <th scope="col" className="h-row-head px-3 text-right">Équipements</th>
                   <th scope="col" className="h-row-head px-3 text-center">Connectés</th>
                   <th scope="col" className="h-row-head px-3 text-center">Bloqués</th>
-                  {isDirectTunav && <th scope="col" className="h-row-head whitespace-nowrap px-3 text-center">Échéances ≤ {expiryWindow} j</th>}
                 </tr>
               </thead>
               <tbody>
@@ -229,11 +220,6 @@ export function ClientsBiPanel({ rows, owner, byReseller, singleNetwork, onMetri
                       <NetworkCell label={`Clients bloqués · ${s.owner}`} onClick={() => onMetric(s.owner, 'blocked')} align="text-center">
                         <HeatValue text={`${s.blocked} · ${pctOf(s.blocked, s.clients)} %`} level={bl / maxBlockedPct} rgb="198,40,40" />
                       </NetworkCell>
-                      {isDirectTunav && (
-                        <NetworkCell label={`Clients à échéance sous ${expiryWindow} jours · ${s.owner}`} onClick={() => onMetric(s.owner, 'expiring')} align="text-center">
-                          <HeatValue text={String(s.expiring)} level={s.expiring / maxExp} rgb="180,83,9" />
-                        </NetworkCell>
-                      )}
                     </tr>
                   );
                 })}
